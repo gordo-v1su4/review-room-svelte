@@ -1,6 +1,7 @@
 import { v } from 'convex/values';
 import { internalQuery } from './_generated/server';
 import { getReviewLink } from './lib/reviewAccess';
+import { versionFilename } from './lib/versionFilename';
 
 // Every download rechecks the live link and asset permissions before storage reads.
 export const download = internalQuery({
@@ -11,6 +12,6 @@ export const download = internalQuery({
     if (!link.canDownload || !asset || !asset.downloadEnabled || asset.projectId !== project._id || asset.status === 'archived' || asset.processingStatus !== 'ready' || asset.currentVersionId !== args.versionId) return null;
     const version = await ctx.db.get(args.versionId);
     if (!version || version.assetId !== asset._id || version.processingState !== 'ready') return null;
-    return { key: version.originalKey, mimeType: version.mimeType, name: asset.originalFilename };
+    return { key: version.originalKey, mimeType: version.mimeType, name: versionFilename(version, asset) };
   }
 });

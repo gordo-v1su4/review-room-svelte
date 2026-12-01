@@ -9,6 +9,7 @@ import { assertFolderLinkable, requireFolderLink } from './lib/folderLock';
 import { changesSince, setCurrentAssetVersion, setVersionExclusion } from './lib/seriesAssets';
 import { parseVersionMetadata, writeVersionMetadata } from './lib/versionMetadata';
 import { deleteAssetVersion } from './lib/versionDelete';
+import { setVersionOriginalFilename as writeVersionFilename, versionFilename } from './lib/versionFilename';
 import { internal } from './_generated/api';
 
 const actions = ['projects:create', 'projects:edit', 'folders:write', 'media:upload', 'media:read'] as const;
@@ -149,7 +150,7 @@ export const versionMetadata = internalMutation({
     if (!version || !asset || !project || project.archived || project.createdBy !== credential.createdBy) throw new Error('Version unavailable');
     return { versionId, assetId: asset._id, projectId: project._id, version: version.version,
       metadata: version.creativeMetadata ?? { model: '', prompt: '', sourceLabel: '', referenceImageVersionIds: [] },
-      updatedAt: version.metadataUpdatedAt ?? null };
+      updatedAt: version.metadataUpdatedAt ?? null, originalFilename: versionFilename(version, asset) };
   },
 });
 
@@ -323,6 +324,18 @@ export const setVersionExcluded = internalMutation({
     const credential = await authorize(ctx, args.keyDigest, 'media:upload', asset.projectId);
     return await idempotent(ctx, credential, args, 'media:version-exclusion',
       () => setVersionExclusion(ctx, credential.createdBy, args.versionId, args.excluded));
+  },
+});
+
+/** Correct one version's original filename (for Higgsfield renders, the hf_… name). Only that version changes; the asset mirrors it when it is current. */
+export const setVersionOriginalFilename = internalMutation({
+  args: { ...request, versionId: v.id('assetVersions'), originalFilename: v.string() },
+  handler: async (ctx, args) => {
+    const version = await ctx.db.get(args.versionId);
+    const asset = version && await ctx.db.get(version.assetId);
+    const credential = await authorize(ctx, args.keyDigest, 'media:upload', await scopeProject(ctx, args.keyDigest, asset?.projectId));
+    return await idempotent(ctx, credential, args, 'media:version-original-filename',
+      () => writeVersionFilename(ctx, credential.createdBy, args.versionId, args.originalFilename));
   },
 });
 

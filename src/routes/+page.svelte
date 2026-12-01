@@ -304,7 +304,7 @@
     }
     media = media.map(asset => asset.id === id ? { ...asset, ...fields } : asset);
   }
-  type VersionDetails = { id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean; sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null };
+  type VersionDetails = { id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean; sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null; originalFilename?: string | null };
   function metadataForVersion(version: Pick<VersionDetails, 'id' | 'assetId' | 'metadata'>) {
     return displayVersionMetadata(version.metadata, importedMetadata, version.assetId, version.id, knownVersions);
   }
@@ -342,7 +342,7 @@
       media = media.map(item => item.id === version.assetId && item.versionId === versionId ? { ...item,
         metadata: draft ? draft.metadata : refreshMetadata || item.metadata === undefined ? metadataForVersion(version) : item.metadata,
         metadataUpdatedAt: draft ? draft.metadataUpdatedAt : refreshMetadata || item.metadata === undefined ? version.metadataUpdatedAt : item.metadataUpdatedAt,
-        size: version.sizeBytes, sourceFile: versionedSourceFile(item.sourceFile, version.mimeType),
+        size: version.sizeBytes, sourceFile: versionedSourceFile(item.sourceFile, version.mimeType, version.originalFilename),
         type: version.mimeType.startsWith('image/') ? 'image' : 'video',
         url: version.processingState === 'ready' ? item.url || '/api/owner-media/' + item.id + '?versionId=' + versionId : '',
         poster: version.hasPoster && version.processingState === 'ready' ? item.poster || '/api/owner-poster/' + item.id + '?versionId=' + versionId : undefined,
@@ -430,7 +430,7 @@
       poster: version.hasPoster && version.processingState === 'ready' ? '/api/owner-poster/' + id + '?versionId=' + versionId : undefined,
       sprite: version.hasSprite && version.processingState === 'ready' ? '/api/owner-poster/' + id + '?variant=sprite&versionId=' + versionId : undefined,
       availability: version.processingState === 'ready' ? 'ready' : version.processingState === 'error' ? 'error' : 'running',
-      size: version.sizeBytes, sourceFile: versionedSourceFile(item.sourceFile, version.mimeType),
+      size: version.sizeBytes, sourceFile: versionedSourceFile(item.sourceFile, version.mimeType, version.originalFilename),
       type: version.mimeType.startsWith('image/') ? 'image' : 'video',
       duration: undefined, width: undefined, height: undefined, fps: undefined, codec: undefined,
     } : item);
@@ -1091,7 +1091,8 @@
     if (data.snapshot) {
       knownVersions = data.snapshot.versions.map(version => ({ id: version._id, assetId: version.assetId, version: version.version,
         processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: data.snapshot?.mediaJobs.some(job => job.versionId === version._id && job.status === "ready" && !!job.spriteKey), sizeBytes: version.sizeBytes,
-        mimeType: version.mimeType, excluded: !!version.excluded, metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null }));
+        mimeType: version.mimeType, excluded: !!version.excluded, metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null,
+        originalFilename: version.originalFilename ?? data.snapshot?.assets.find(asset => asset._id === version.assetId)?.originalFilename ?? null }));
       processing = data.snapshot.assets.map(item => {
         const job = data.snapshot.mediaJobs.find(job => job.assetId === item._id && job.versionId === item.currentVersionId);
         const version = data.snapshot.versions.find(version => version._id === item.currentVersionId);
@@ -1115,7 +1116,7 @@
         poster: processingPoster(processingByAsset.get(item._id)!), sprite: processingSprite(processingByAsset.get(item._id)!),
         availability: processingAvailability(processingByAsset.get(item._id)!),
         ...(processingByAsset.get(item._id)?.ready ? { duration: item.durationSec, width: item.width, height: item.height } : {}),
-        size: item.sizeBytes ?? 0, sourceFile: { name: item.originalFilename ?? item.title, type: item.mimeType ?? 'video/mp4' },
+        size: item.sizeBytes ?? 0, sourceFile: { name: data.snapshot.versions.find(version => version._id === item.currentVersionId)?.originalFilename ?? item.originalFilename ?? item.title, type: item.mimeType ?? 'video/mp4' },
         assetClass: item.mimeType?.startsWith('image/') ? 'IMG' as const : 'VID' as const, importedAt: item.uploadedAt,
         tags: item.tags, assetCode: item.assetCode ?? '',
         ...(item.misfiled ? { misfiled: true } : {}),
@@ -1167,7 +1168,7 @@
         const version = knownVersions.find(item => item.id === update.versionId && item.assetId === update.assetId);
         media = media.map(item => item.id === update.assetId ? { ...item, versionId: update.versionId ?? undefined, versionNumber: update.versionNumber || undefined,
           metadata: version ? metadataForVersion(version) : undefined, metadataUpdatedAt: version?.metadataUpdatedAt ?? null,
-          ...(version ? { size: version.sizeBytes, sourceFile: versionedSourceFile(item.sourceFile, version.mimeType), type: version.mimeType.startsWith('image/') ? 'image' as const : 'video' as const } : {}),
+          ...(version ? { size: version.sizeBytes, sourceFile: versionedSourceFile(item.sourceFile, version.mimeType, version.originalFilename), type: version.mimeType.startsWith('image/') ? 'image' as const : 'video' as const } : {}),
           duration: undefined, width: undefined, height: undefined, fps: undefined, codec: undefined } : item);
       }
       media = media.map(item => item.id === update.assetId ? { ...item,
@@ -1206,7 +1207,7 @@
       id: asset.id, projectId: asset.projectId, name: asset.name, url: processingSource(update), type: image ? 'image' as const : 'video' as const,
       poster: processingPoster(update), sprite: processingSprite(update), availability: processingAvailability(update),
       ...(update.ready ? { duration: update.duration, width: update.width, height: update.height } : {}),
-      size: asset.sizeBytes, sourceFile: { name: asset.originalFilename, type: asset.mimeType }, assetClass: image ? 'IMG' as const : 'VID' as const,
+      size: asset.sizeBytes, sourceFile: { name: version?.originalFilename ?? asset.originalFilename, type: asset.mimeType }, assetClass: image ? 'IMG' as const : 'VID' as const,
       importedAt: asset.importedAt, tags: asset.tags, assetCode: asset.assetCode, ...(asset.misfiled ? { misfiled: true } : {}),
       versionId: update.versionId ?? undefined, versionNumber: update.versionNumber || undefined, metadataUpdatedAt: version?.metadataUpdatedAt ?? null,
       metadata: displayVersionMetadata(version?.metadata ?? null, importedMetadata, asset.id, update.versionId ?? undefined, knownVersions),
@@ -1238,7 +1239,8 @@
     if (reviewed.length) session = { ...session, assets: { ...session.assets, ...Object.fromEntries(reviewed.map(asset => [asset.id, { ...session.assets[asset.id], ...reviewOf(asset) }])) } };
     applyProcessing(plan.updated.map(asset => asset.processing), true);
     for (const version of plan.details) {
-      media = media.map(item => item.versionId === version.id ? { ...item, metadata: metadataForVersion(version), metadataUpdatedAt: version.metadataUpdatedAt } : item);
+      media = media.map(item => item.versionId === version.id ? { ...item, metadata: metadataForVersion(version), metadataUpdatedAt: version.metadataUpdatedAt,
+        sourceFile: versionedSourceFile(item.sourceFile, version.mimeType, version.originalFilename) } : item);
     }
   }
   onMount(() => {

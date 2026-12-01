@@ -13,6 +13,7 @@ import { validateFolderParent, disposeFolder } from './lib/folderTree';
 import { changedSince, setCurrentAssetVersion, setVersionExclusion } from './lib/seriesAssets';
 import { fileAsTake, moveMisfiled } from './lib/misfiled';
 import { copyAssetsToFolder, sharedStorageKeys } from './lib/assetCopy';
+import { versionFilename } from './lib/versionFilename';
 
 const OWNER_EMAIL = "owner@review-room.invalid";
 type Ctx = QueryCtx | MutationCtx;
@@ -102,10 +103,12 @@ async function processingOf(ctx: Ctx, asset: Doc<'videos'>) {
 /** One take as the workspace lists it. Exposes no storage keys. */
 async function versionDetailsOf(ctx: Ctx, version: Doc<'assetVersions'>) {
   const job = await ctx.db.query("mediaJobs").withIndex("by_version", q => q.eq("versionId", version._id)).unique();
+  const asset = await ctx.db.get(version.assetId);
   return { id: version._id, assetId: version.assetId, version: version.version,
     processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: !!(job?.status === "ready" && job.spriteKey),
     sizeBytes: version.sizeBytes, mimeType: version.mimeType, excluded: !!version.excluded,
-    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null };
+    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null,
+    originalFilename: asset ? versionFilename(version, asset) : version.originalFilename ?? null };
 }
 
 // Observation exposes no storage keys, credentials or review-link tokens.

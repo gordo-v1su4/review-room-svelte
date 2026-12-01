@@ -303,6 +303,8 @@ const applicationTables = {
     // A reversible per-take decision; the original and sibling versions remain untouched.
     excluded: v.optional(v.boolean()),
     creativeMetadata: v.optional(creativeMetadata),
+    // This take's own file name (e.g. Higgsfield's hf_… name). Older versions without one show the asset's originalFilename.
+    originalFilename: v.optional(v.string()),
     metadataUpdatedAt: v.optional(v.number()),
     // Last change to processing state, asset membership or number; the changes feed reads it.
     updatedAt: v.optional(v.number()),
