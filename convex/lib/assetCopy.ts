@@ -8,7 +8,7 @@ import { versionDimensions } from './seriesAssets';
  * Storage keys still used by assets outside `deletingAssetIds`. A copy shares its original's
  * stored bytes, so deleting either one must leave those keys in place for the other.
  */
-export async function sharedStorageKeys(ctx: MutationCtx, keys: Iterable<string>, deletingAssetIds: ReadonlySet<string>) {
+export async function sharedStorageKeys(ctx: MutationCtx, keys: Iterable<string>, deletingAssetIds: ReadonlySet<string>, deletingRowIds: ReadonlySet<string> = new Set()) {
   const shared = new Set<string>();
   for (const key of keys) {
     const users = [
@@ -17,7 +17,8 @@ export async function sharedStorageKeys(ctx: MutationCtx, keys: Iterable<string>
       ...await ctx.db.query('mediaJobs').withIndex('by_thumbnail_key', q => q.eq('thumbnailKey', key)).collect(),
       ...await ctx.db.query('mediaJobs').withIndex('by_sprite_key', q => q.eq('spriteKey', key)).collect(),
     ];
-    if (users.some(user => !deletingAssetIds.has(user.assetId))) shared.add(key);
+    // A key stays when any version or media job outside what is being deleted still points at it.
+    if (users.some(user => !deletingAssetIds.has(user.assetId) && !deletingRowIds.has(user._id))) shared.add(key);
   }
   return shared;
 }

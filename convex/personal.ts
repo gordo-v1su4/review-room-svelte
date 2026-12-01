@@ -152,7 +152,7 @@ export const changes = internalQuery({
   },
 });
 
-async function deleteOwnedAssets(ctx: MutationCtx, projectId: Id<'projects'>, assetIds: Id<'videos'>[], allowArchived = false, purgeOwnerId?: Id<'appUsers'>) {
+export async function deleteOwnedAssets(ctx: MutationCtx, projectId: Id<'projects'>, assetIds: Id<'videos'>[], allowArchived = false, purgeOwnerId?: Id<'appUsers'>) {
     if (purgeOwnerId) {
       const project = await ctx.db.get(projectId);
       if (!project || project.createdBy !== purgeOwnerId || !project.archived || !project.purgeStartedAt) throw new Error('Purge project unavailable');

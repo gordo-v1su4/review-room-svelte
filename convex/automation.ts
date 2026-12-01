@@ -2,12 +2,13 @@ import { v } from 'convex/values';
 import { internalMutation, internalQuery } from './_generated/server';
 import type { MutationCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
-import { owner } from './personal';
+import { owner, deleteOwnedAssets } from './personal';
 import { createPersonalProject, updatePersonalProject, createPersonalFolder, renamePersonalFolder, movePersonalFolder, beginPersonalUpload, finalizePersonalUpload } from './lib/personalCommands';
 import { disposeFolder } from './lib/folderTree';
 import { assertFolderLinkable, requireFolderLink } from './lib/folderLock';
 import { changesSince, setCurrentAssetVersion, setVersionExclusion } from './lib/seriesAssets';
 import { parseVersionMetadata, writeVersionMetadata } from './lib/versionMetadata';
+import { deleteAssetVersion } from './lib/versionDelete';
 import { internal } from './_generated/api';
 
 const actions = ['projects:create', 'projects:edit', 'folders:write', 'media:upload', 'media:read'] as const;
@@ -322,6 +323,55 @@ export const setVersionExcluded = internalMutation({
     const credential = await authorize(ctx, args.keyDigest, 'media:upload', asset.projectId);
     return await idempotent(ctx, credential, args, 'media:version-exclusion',
       () => setVersionExclusion(ctx, credential.createdBy, args.versionId, args.excluded));
+  },
+});
+
+/** The project a lookup is checked against: the target's, or the credential's own when the target is gone (so it reads as 404, not 403). */
+async function scopeProject(ctx: MutationCtx, keyDigest: string, projectId: Id<'projects'> | undefined) {
+  if (projectId) return projectId;
+  const record = await ctx.db.query('automationCredentials').withIndex('by_digest', q => q.eq('keyDigest', keyDigest)).unique();
+  return record?.projectId;
+}
+
+/** Automation deletes only what it owns: an asset filed directly in a locked folder this credential owns. */
+async function ownedLockedAsset(ctx: MutationCtx, credential: Doc<'automationCredentials'>, assetId: Id<'videos'>, missing: string) {
+  const asset = await ctx.db.get(assetId);
+  const project = asset && await ctx.db.get(asset.projectId);
+  if (!asset || !project || project.archived || project.createdBy !== credential.createdBy) throw new Error(missing);
+  const folder = asset.folderId && await ctx.db.get(asset.folderId);
+  if (!folder || folder.ownerApp === undefined || folder.ownerCredentialId !== credential._id) {
+    throw new Error(`Delete denied: "${asset.assetCode ?? asset.title}" is not in a locked folder owned by this credential`);
+  }
+  return asset;
+}
+
+export const deleteAsset = internalMutation({
+  args: { ...request, assetId: v.id('videos') },
+  handler: async (ctx, args) => {
+    const asset = await ctx.db.get(args.assetId);
+    const credential = await authorize(ctx, args.keyDigest, 'media:upload', await scopeProject(ctx, args.keyDigest, asset?.projectId));
+    // Lookups run inside the idempotent step so a retry after success replays the saved result instead of 404.
+    return await idempotent(ctx, credential, args, 'media:delete-asset', async () => {
+      const current = await ownedLockedAsset(ctx, credential, args.assetId, 'Asset unavailable');
+      const versions = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', current._id)).collect();
+      await deleteOwnedAssets(ctx, current.projectId, [current._id]);
+      await ctx.db.insert('removedAssets', { projectId: current.projectId, assetId: current._id, folderId: current.folderId, reason: 'deleted', removedAt: Date.now() });
+      return { assetId: current._id, assetCode: current.assetCode ?? null, deletedVersionIds: versions.map(version => version._id) };
+    });
+  },
+});
+
+export const deleteVersion = internalMutation({
+  args: { ...request, versionId: v.id('assetVersions') },
+  handler: async (ctx, args) => {
+    const version = await ctx.db.get(args.versionId);
+    const asset = version && await ctx.db.get(version.assetId);
+    const credential = await authorize(ctx, args.keyDigest, 'media:upload', await scopeProject(ctx, args.keyDigest, asset?.projectId));
+    return await idempotent(ctx, credential, args, 'media:delete-version', async () => {
+      const current = await ctx.db.get(args.versionId);
+      if (!current) throw new Error('Version unavailable');
+      return await deleteAssetVersion(ctx, await ownedLockedAsset(ctx, credential, current.assetId, 'Version unavailable'), current);
+    });
   },
 });
 
