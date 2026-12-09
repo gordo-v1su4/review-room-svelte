@@ -1,6 +1,7 @@
 import { v, ConvexError, type Infer, type Validator } from 'convex/values';
 import type { MutationCtx } from '../_generated/server';
 import type { Id } from '../_generated/dataModel';
+import { refreshPublishedVersion } from './portfolioUpdates';
 
 export const creativeMetadata = v.object({
   model: v.string(),
@@ -105,5 +106,6 @@ export async function writeVersionMetadata(ctx: MutationCtx, ownerId: Id<'appUse
   const sourceRevision = (version.sourceRevision ?? 0) + 1;
   await ctx.db.patch(versionId, { sourceRevision, creativeMetadata: { ...metadata, ...(customFields ? { customFields } : {}), referenceImageVersionIds: [...new Set(metadata.referenceImageVersionIds)] }, metadataUpdatedAt: updatedAt });
   await ctx.db.patch(asset._id, { updatedAt: Date.now(), versionsUpdatedAt: updatedAt });
+  await refreshPublishedVersion(ctx, versionId);
   return { updatedAt, source_revision: sourceRevision };
 }

@@ -2,15 +2,17 @@
   import Workspace from '../../+page.svelte';
   import type { Id } from '../../../../convex/_generated/dataModel';
   import type { PageData } from '../../$types';
+  let { managed = false }: { managed?: boolean } = $props();
   let mounted = $state(true);
   const projectId = 'project' as Id<'projects'>;
   const folderId = 'folder' as Id<'projectFolders'>;
   const ownerId = 'owner' as Id<'appUsers'>;
-  const snapshot: NonNullable<PageData['snapshot']> = {
+  const snapshot = $derived<NonNullable<PageData['snapshot']>>({
     shows: [],
     projects: [{ _id: projectId, _creationTime: 1, title: 'Processing checks', slug: 'checks',
       downloadEnabledByDefault: false, createdBy: ownerId, createdAt: 1, updatedAt: 1 }],
     folders: [{ _id: folderId, _creationTime: 1, projectId, title: '20261002', order: 1,
+      ...(managed ? { ownerApp: 'creative-studio-pro' as const, ownerCredentialId: 'fixture-credential' as Id<'automationCredentials'> } : {}),
       createdBy: ownerId, createdAt: 1, updatedAt: 1 }],
     connectedFolderIds: [],
     assets: ['a', 'b'].map((id, index) => ({
@@ -31,7 +33,7 @@
       status: 'queued', stage: 'verify', createdAt: 1, updatedAt: 1
     })),
     comments: [], publications: [], showcases: [], links: [], importedMetadata: [], projectIds: [projectId]
-  };
+  });
 </script>
 
 <button onclick={() => mounted = !mounted}>{mounted ? 'Unmount workspace' : 'Mount workspace'}</button>

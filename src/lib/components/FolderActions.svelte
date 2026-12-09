@@ -5,8 +5,9 @@
   import { ArrowUpRight, Copy, FolderInput, FolderPlus, Image, Lock, MoreHorizontal, Pencil, Trash2, X } from 'lucide-svelte';
   import { folderLink } from '../../../convex/lib/folderLock';
 
-  let { folders, folderLabels, shows = [], onMoveFolder, onCopy, activeFolderId, canManage = false, selectedCount = 0, coverUrl, hasCustomCover = false, persistent = false, onCreate, onRename, onRemove, onMove, onCover }: {
+  let { folders, folderLabels, shows = [], onMoveFolder, onCopy, onSendTo, activeFolderId, canManage = false, selectedCount = 0, coverUrl, hasCustomCover = false, persistent = false, onCreate, onRename, onRemove, onMove, onCover }: {
     shows?: readonly { id: string; title: string; abbreviation: string }[];
+    onSendTo?: () => void;
     folders: readonly { id: string; title: string; parentFolderId?: string; locked?: boolean; externalUrl?: string }[];
     folderLabels?: readonly { id: string; title: string }[];
     onMoveFolder?: (folderId: string, parentFolderId: string | null) => void | Promise<void>;
@@ -134,6 +135,7 @@
         <DropdownMenu.Portal><DropdownMenu.Content class="folder-menu" sideOffset={6} align="end" onCloseAutoFocus={event => { if (open) event.preventDefault(); }}>
           {#if activeLocked}<p class="folder-menu-note"><Lock size={12}/><span>{lockedNote}{#if activeLink} Open it there to change it.{/if}</span></p>{/if}
           {#if activeLink}<DropdownMenu.Item class="folder-menu-item folder-menu-link">{#snippet child({ props })}<a {...props} href={activeLink.href} target="_blank" rel="noopener noreferrer" title={`Opens ${activeLink.host} in a new tab`}><ArrowUpRight size={13}/>Open in Creative Studio Pro</a>{/snippet}</DropdownMenu.Item>{/if}
+          {#if onSendTo}<DropdownMenu.Item class="folder-menu-item" onSelect={onSendTo}><ArrowUpRight size={13}/>Send to</DropdownMenu.Item>{/if}
           <DropdownMenu.Item class="folder-menu-item" disabled={activeLocked} onSelect={() => begin('rename')}><Pencil size={13}/>Rename folder</DropdownMenu.Item>
           {#if onMoveFolder}<DropdownMenu.Item class="folder-menu-item" disabled={activeLocked} onSelect={() => begin('move-folder')}><FolderInput size={13}/>Move folder</DropdownMenu.Item>{/if}
           {#if onCover}<DropdownMenu.Item class="folder-menu-item" onSelect={() => begin('cover')}><Image size={13}/>Folder cover</DropdownMenu.Item>{/if}

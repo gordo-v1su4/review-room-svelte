@@ -7,8 +7,17 @@
     if (phoneViewport.current && new URLSearchParams(location.search).get('sharing') === '1') phoneToolsOpen = true;
   });
   import DestinationSyncDialog from '$lib/components/DestinationSyncDialog.svelte';
+  import { versionDelivery, type DeliverySnapshot, type VersionDelivery } from '$lib/portfolio-delivery';
   let destinationDialogOpen = $state(false);
-  function openDestinations() { navOpen = false; destinationDialogOpen = true; }
+  let destinationShortcut = $state<{ folderId: string | null; versionIds: string[]; action?: 'remove' | 'sync-again' } | null>(null);
+  function openDestinations() { destinationShortcut = null; navOpen = false; destinationDialogOpen = true; }
+  function sendTo(versionIds: string[], action?: 'remove' | 'sync-again', connectionId?: string) {
+    // Locked source folders retain their structural ownership. Root delivery uses exact originals.
+    const connection = deliverySnapshot?.connections.find(item => item._id === connectionId);
+    destinationShortcut = { folderId: connection ? connection.folderId ?? null : activeFolder?.locked || childFolders.length ? null : activeFolderId, versionIds, action };
+    navOpen = false; phoneToolsOpen = false; destinationDialogOpen = true;
+  }
+  function sendFolder() { sendTo(folderAssets.filter(asset => asset.type === 'video' && asset.versionId).map(asset => asset.versionId!)); }
   import BrandLogo from "$lib/components/BrandLogo.svelte";
   import Stage1Select from "$lib/components/Stage1Select.svelte";
   import ReviewPlaybackMenu from '$lib/components/ReviewPlaybackMenu.svelte';
@@ -115,6 +124,35 @@
   import { liveCursor, liveReader, observeChanges, planLiveRefresh, receivePick, type LiveAsset, type LiveChanges } from '$lib/live-refresh';
   let { data } = $props();
   const live = !!data.snapshot;
+  let deliverySnapshot = $state.raw<DeliverySnapshot | null>(null);
+  let deliveryMessage = $state('');
+  let deliveryRead = 0;
+  async function refreshDelivery(id: string) {
+    const read = ++deliveryRead;
+    try {
+      const response = await fetch(`/api/owner-sync?${new URLSearchParams({ projectId: id, statusOnly: '1' })}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const snapshot: DeliverySnapshot = await response.json();
+      if (read === deliveryRead && id === projectId) { deliverySnapshot = snapshot; deliveryMessage = ''; }
+    } catch { if (read === deliveryRead && id === projectId) deliveryMessage = 'Delivery status unavailable; open Destinations to check.'; }
+  }
+  $effect(() => {
+    const id = projectId;
+    deliverySnapshot = null;
+    if (!live || id === '__empty__') return;
+    untrack(() => void refreshDelivery(id));
+    const timer = setInterval(() => void refreshDelivery(id), 3000);
+    return () => { clearInterval(timer); deliveryRead++; };
+  });
+  function deliveryFor(asset: ReviewAsset) {
+    return versionDelivery(deliverySnapshot, asset.versionId ?? '', !!knownVersions.find(version => version.id === asset.versionId)?.excluded);
+  }
+  async function actOnDelivery(asset: ReviewAsset, state: VersionDelivery) {
+    if (state.action !== 'Retry' || !state.job) { if (asset.versionId) sendTo([asset.versionId], state.action === 'Remove' ? 'remove' : state.action === 'Sync again' ? 'sync-again' : undefined, state.job?.connectionId); return; }
+    const response = await fetch('/api/owner-sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state.refreshId ? { action: 'retry-refresh', refreshId: state.refreshId } : { action: 'retry', batchId: state.job.batchId }) });
+    if (!response.ok) feedback = 'Could not retry delivery. Open Destinations to review the saved operation.';
+    await refreshDelivery(projectId);
+  }
   let media = $state<ReviewAsset[]>([]);
   let processing = $state.raw<ProcessingUpdate[]>([]);
   let importedMetadata = $state.raw<ImportedVersionMetadata[]>([]);
@@ -1418,7 +1456,7 @@
 <svelte:window onkeydown={mediaKeydown}/>
 <svelte:head><title>Review Room — Studio</title><meta name="description" content="A focused space to watch, consider, and refine your work."/></svelte:head>
 <input class="visually-hidden" tabindex="-1" aria-label="Choose local media" bind:this={picker} type="file" accept="video/*,image/*" multiple onchange={() => { importFiles(picker.files); picker.value = ''; }}/>
-{#snippet projectControls()}<ImportQueue persistent={live} jobs={importJobs} onRetry={importQueue.retry} onCancel={importQueue.cancel} onClear={importQueue.clearFinished}/>{#if !project.archived}{#if !live}<ProjectAccessDialog projectId={project.id} projectTitle={project.name}/><ShareDialog projectId={project.id} projectTitle={project.name} canManage={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} {appearance}/>{/if}<ProjectIdentityDialog bind:open={identityDialogOpen} {project} persistent={live} canEdit={folderAccess.isAdmin && folderAccess.editableProjectIds.includes(project.id)} canArchive={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} onArchive={() => archiveProject(project.id)} onArchiveFocus={focusProjectHeading} onSave={draft => saveProjectIdentity(project.id, draft)}/>{#if !archived}<FolderActions {shows} coverUrl={activeFolder ? folderCoverUrl(activeFolder, allAssets) : undefined} hasCustomCover={!!(activeFolder?.coverImageUrl || activeFolder?.coverAssetId)} onCover={setFolderCover} folders={projectFolders} folderLabels={folderDestinations} onMoveFolder={moveFolder} onCopy={live ? () => beginCopy(checked.ids.filter(id => visibleIds.includes(id))) : undefined} persistent={live} {activeFolderId} canManage={true} selectedCount={checked.ids.length} onCreate={createFolder} onRename={renameFolder} onRemove={removeFolder} onMove={moveChecked}/>{:else if checked.ids.length}<button class="secondary-button" onclick={restoreChecked}>Restore {checked.ids.length}</button>{/if}{#if active}<button class="secondary-button" aria-pressed={phoneViewport.current ? phoneReviewTab === 'notes' : showInspector} title="Notes & info" onclick={() => { if (phoneViewport.current) { phoneReviewTab = 'notes'; phoneToolsOpen = false; } else showInspector = !showInspector; }}><PanelRightOpen size={16}/> Notes & info</button>{/if}{#if !activeFolder?.locked && !(activeFolder?.showId ?? project.showId)}<button class="secondary-button" onclick={() => { showDesignation = 'new'; showIdentityOpen = true; }}>Set as Show</button>{/if}<ImportOptions persistent={live} folders={folderDestinations} folderId={importOptions.folderId} assetClass={importOptions.assetClass} onChange={value => importOptions = value}/><button class="primary-button" title={`Add media to ${projectFolders.find(folder => folder.id === importOptions.folderId)?.title ?? "project root"}`} onclick={() => picker.click()}><Plus size={18}/> Add media</button>{/if}{/snippet}
+{#snippet projectControls()}<ImportQueue persistent={live} jobs={importJobs} onRetry={importQueue.retry} onCancel={importQueue.cancel} onClear={importQueue.clearFinished}/>{#if !project.archived}{#if !live}<ProjectAccessDialog projectId={project.id} projectTitle={project.name}/><ShareDialog projectId={project.id} projectTitle={project.name} canManage={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} {appearance}/>{/if}<ProjectIdentityDialog bind:open={identityDialogOpen} {project} persistent={live} canEdit={folderAccess.isAdmin && folderAccess.editableProjectIds.includes(project.id)} canArchive={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} onArchive={() => archiveProject(project.id)} onArchiveFocus={focusProjectHeading} onSave={draft => saveProjectIdentity(project.id, draft)}/>{#if !archived}<FolderActions onSendTo={live ? sendFolder : undefined} {shows} coverUrl={activeFolder ? folderCoverUrl(activeFolder, allAssets) : undefined} hasCustomCover={!!(activeFolder?.coverImageUrl || activeFolder?.coverAssetId)} onCover={setFolderCover} folders={projectFolders} folderLabels={folderDestinations} onMoveFolder={moveFolder} onCopy={live ? () => beginCopy(checked.ids.filter(id => visibleIds.includes(id))) : undefined} persistent={live} {activeFolderId} canManage={true} selectedCount={checked.ids.length} onCreate={createFolder} onRename={renameFolder} onRemove={removeFolder} onMove={moveChecked}/>{:else if checked.ids.length}<button class="secondary-button" onclick={restoreChecked}>Restore {checked.ids.length}</button>{/if}{#if active}<button class="secondary-button" aria-pressed={phoneViewport.current ? phoneReviewTab === 'notes' : showInspector} title="Notes & info" onclick={() => { if (phoneViewport.current) { phoneReviewTab = 'notes'; phoneToolsOpen = false; } else showInspector = !showInspector; }}><PanelRightOpen size={16}/> Notes & info</button>{/if}{#if !activeFolder?.locked && !(activeFolder?.showId ?? project.showId)}<button class="secondary-button" onclick={() => { showDesignation = 'new'; showIdentityOpen = true; }}>Set as Show</button>{/if}<ImportOptions persistent={live} folders={folderDestinations} folderId={importOptions.folderId} assetClass={importOptions.assetClass} onChange={value => importOptions = value}/><button class="primary-button" title={`Add media to ${projectFolders.find(folder => folder.id === importOptions.folderId)?.title ?? "project root"}`} onclick={() => picker.click()}><Plus size={18}/> Add media</button>{/if}{/snippet}
 {#snippet accountControls()}<DocumentationLink/>{#if live}<WorkActivity feed={activityFeed} onOpen={openActivity}/>{/if}{#if folderAccess.isAdmin}<FeedbackNotifications groups={inbox} onNavigateFocus={focusInboxDestination} onOpenNote={openInboxNote} onToggleComplete={toggleInboxNote}/>{/if}{#if live}<OwnerAccountMenu/>{:else}<AccountDialog/>{/if}{/snippet}
 {#snippet sharingControl()}{#if data.snapshot}<Stage1SharingDialog snapshot={data.snapshot} onVersionFile={queueReplacement} uploadContext={!project.archived && projectId !== "__empty__" ? {folders:folderDestinations,...importOptions,onChange:value => importOptions = value,onChoose:() => picker.click()} : undefined} destinationContext={!project.archived && projectId !== "__empty__" && projectOwnerAccess.ownedProjectIds.includes(projectId) ? {projectId,folderId:activeFolderId,selectedVersionIds:destinationSelection} : undefined}/>{/if}{/snippet}
 {#snippet childFolderLinks()}{#each childFolders as folder (folder.id)}
@@ -1485,6 +1523,7 @@
     <div class="page-content folder-workspace">
       <section class="project-heading" class:identity-banner={showsProjectIdentity && !!project.bannerUrl} style:--project-accent={project.brandColor ?? "#14b8a6"}>{#if showsProjectIdentity && project.bannerUrl}<img class="project-banner" src={project.bannerUrl} alt=""/>{/if}<div class="project-heading-copy">{#if ancestors.length && !archived}<nav class="folder-path" aria-label="Folder path" bind:this={folderPathBar}><ol><li><button type="button" onclick={projectOverview}><span>{project.name}</span></button></li>{#each ancestors as ancestor, index (ancestor.id)}<li><span class="folder-path-separator" aria-hidden="true">/</span>{#if index === ancestors.length - 1 && !activeCollectionId}<span class="folder-path-current" class:locked={ancestor.locked} aria-current="page">{#if ancestor.locked}<FolderLock size={13}/>{/if}<span>{ancestor.title}</span></span>{:else}<button type="button" class:locked={ancestor.locked} onclick={() => openRealFolder(projectId, ancestor.id)}>{#if ancestor.locked}<FolderLock size={13}/>{/if}<span>{ancestor.title}</span></button>{/if}</li>{/each}{#if activeFolderLink && !activeCollectionId}<li><a class="folder-path-link" href={activeFolderLink.href} target="_blank" rel="noopener noreferrer" title={`Opens ${activeFolderLink.host} in a new tab`}><span>Open in Creative Studio Pro</span><ArrowUpRight size={12}/></a></li>{/if}</ol></nav>{/if}<h1 bind:this={projectHeading} tabindex="-1">{locationName}</h1>{#if project.archived || project.clientName || project.description}<p class="subtitle" class:subtitle-placeholder={!isProjectRoot} aria-hidden={!isProjectRoot} title={project.description}>{project.archived ? "Archived project" : project.clientName || project.description}</p>{/if}</div>{#if !phoneViewport.current}<div class="project-tools">{@render projectControls()}</div>{/if}</section>
       {#if feedback}<div class="notice" role="status">{feedback}<button class="icon-button" aria-label="Dismiss message" onclick={() => feedback = ''}><X size={16}/></button></div>{/if}
+      {#if live && deliveryMessage}<p role="status">{deliveryMessage}</p>{/if}
       {#if project.archived}<section class="archived-project-state" aria-label="Archived project">
         <h2>This project is archived.</h2><p>Your media, folders and feedback are retained.</p>
         <div><button class="primary-button" onclick={() => { restoreProject(project.id); void focusProjectHeading(); }}>Restore project</button><button class="secondary-button" onclick={() => projectDialog = true}>New project</button></div>
@@ -1524,7 +1563,7 @@
         </div>
       {/if}
       {#if checked.ids.length}
-            <SelectionBar count={checked.ids.length} visibleCount={visible.length} access={localAccess} canEditMetadata={true} onTags={batchTags}
+            <SelectionBar count={checked.ids.length} visibleCount={visible.length} access={localAccess} canEditMetadata={true} onTags={batchTags} onSendTo={live ? () => sendTo(destinationSelection) : undefined}
               selectedAssets={allAssets.filter(asset => checked.ids.includes(asset.id)).map(asset => ({id:asset.id,title:asset.name,shortlisted:asset.shortlisted}))} onDelete={deleteChecked}
               onselectvisible={() => checked = transitionSelection(checked, { type: 'select-visible', visibleIds })}
               onclear={() => checked = transitionSelection(checked, { type: 'clear' })}
@@ -1545,7 +1584,7 @@
               <section class="media-group" aria-label={filters.groupBy === 'none' ? 'Assets' : group.label}>
                 {#if filters.groupBy !== 'none'}<h3 class="group-heading">{group.label}<span>{group.assets.length}</span></h3>{/if}
                 {#if view === 'table'}<AssetTable onFixMisfiled={live ? id => { misfiledAssetId = id; misfiledOpen = true; } : undefined} onDragStart={startAssetDrag} onDragEnd={endAssetDrag} assets={group.assets} {activeId} checkedIds={checked.ids} onSelect={openReview} onCheck={checkAsset} onReview={review}/>
-                {:else}<MediaCards onFixMisfiled={live ? id => { misfiledAssetId = id; misfiledOpen = true; } : undefined} onDragStart={startAssetDrag} onDragEnd={endAssetDrag} access={localAccess} onReview={review} assets={group.assets} {activeId} checkedIds={checked.ids} {appearance} {view} onOpen={openReview} onCheck={checkAsset} versionsFor={versionsOf} currentVersionFor={currentVersionOf} onSelectVersion={chooseCardVersion}/>{/if}
+                {:else}<MediaCards deliveryFor={live ? deliveryFor : undefined} onDelivery={actOnDelivery} onFixMisfiled={live ? id => { misfiledAssetId = id; misfiledOpen = true; } : undefined} onDragStart={startAssetDrag} onDragEnd={endAssetDrag} access={localAccess} onReview={review} assets={group.assets} {activeId} checkedIds={checked.ids} {appearance} {view} onOpen={openReview} onCheck={checkAsset} versionsFor={versionsOf} currentVersionFor={currentVersionOf} onSelectVersion={chooseCardVersion}/>{/if}
               </section>
             {/each}
           {/if}
@@ -1599,7 +1638,7 @@
   </Dialog.Content></Dialog.Portal>
 </Dialog.Root>
 
-{#if !phoneViewport.current && live && projectId !== '__empty__'}<DestinationSyncDialog bind:open={destinationDialogOpen} {projectId} folderId={activeFolderId} selectedVersionIds={destinationSelection}/>{/if}
+{#if live && projectId !== '__empty__'}<DestinationSyncDialog bind:open={destinationDialogOpen} {projectId} folderId={destinationShortcut ? destinationShortcut.folderId : activeFolderId} preselectOnly={!!destinationShortcut} requestedAction={destinationShortcut?.action} selectedVersionIds={destinationShortcut?.versionIds ?? destinationSelection}/>{/if}
 {#key uploadPreview ?? uploadQuestion}<UploadConfirmation question={uploadQuestion} preview={uploadPreview} destination={uploadDestination}/>{/key}
 <Dialog.Root bind:open={showIdentityOpen}><Dialog.Portal><Dialog.Overlay class="dialog-overlay"/><Dialog.Content class="filter-sheet"><Dialog.Title class="dialog-title">Set {activeFolder?.title ?? project.name} as Show</Dialog.Title><Dialog.Description class="dialog-description">Create a stable show identity or link an existing show. Existing media and codes stay unchanged.</Dialog.Description><form onsubmit={designateLocation}><ShowDesignation bind:value={showDesignation} {shows}/>{#if showIdentityError}<p role="alert">{showIdentityError}</p>{/if}<div class="filter-actions"><Dialog.Close class="secondary-button">Cancel</Dialog.Close><button class="primary-button" disabled={!showDesignation}>Set as Show</button></div></form></Dialog.Content></Dialog.Portal></Dialog.Root>
 <style>

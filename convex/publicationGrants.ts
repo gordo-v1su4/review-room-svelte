@@ -21,6 +21,7 @@ async function prepareSelection(ctx: MutationCtx, args: Selection) {
   const asset = version && await ctx.db.get(version.assetId);
   const project = asset && await ctx.db.get(asset.projectId);
   if (!version || !asset || !project || project.createdBy !== profile._id || project.archived || asset.status === 'archived') throw new ConvexError({ code: 'GRANT_VERSION_UNAVAILABLE' });
+  if (version.excluded) throw new ConvexError({ code: 'GRANT_VERSION_EXCLUDED' });
   if (version.processingState !== 'ready') throw new ConvexError({ code: 'GRANT_MEDIA_NOT_READY' });
   const allowedOrigins = normalizeOrigins(args.allowedOrigins);
   if (!allowedOrigins.length) throw new ConvexError({ code: 'GRANT_ORIGIN_REQUIRED' });
@@ -34,7 +35,7 @@ async function prepareSelection(ctx: MutationCtx, args: Selection) {
   for (const reference of references) {
     const image = reference && await ctx.db.get(reference.assetId);
     if (!reference || !image || image.projectId !== project._id || image.status === 'archived' || image.assetClass === 'VID' || !reference.mimeType.startsWith('image/')) throw new ConvexError({ code: 'GRANT_REFERENCE_UNAVAILABLE' });
-    if (reference.processingState !== 'ready') throw new ConvexError({ code: 'GRANT_MEDIA_NOT_READY' });
+    if (reference.excluded || reference.processingState !== 'ready') throw new ConvexError({ code: 'GRANT_MEDIA_NOT_READY' });
   }
   return { profile, version, asset, project, allowedOrigins, referenceVersionIds, expiresAt: args.expiresAt };
 }
@@ -117,10 +118,10 @@ export const resolve = internalQuery({
     const root = await ctx.db.get(grant.versionId);
     const asset = root && await ctx.db.get(root.assetId);
     const project = asset && await ctx.db.get(asset.projectId);
-    if (!root || root.processingState !== 'ready' || !asset || asset._id !== grant.assetId || asset.status === 'archived' || !project || project._id !== grant.projectId || project.archived || project.createdBy !== grant.createdBy) return null;
+    if (!root || root.excluded || root.processingState !== 'ready' || !asset || asset._id !== grant.assetId || asset.status === 'archived' || !project || project._id !== grant.projectId || project.archived || project.createdBy !== grant.createdBy) return null;
     const version = id === root._id ? root : await ctx.db.get(id);
     const media = version && (id === root._id ? asset : await ctx.db.get(version.assetId));
-    if (!version || version.processingState !== 'ready' || !media || media.projectId !== grant.projectId || media.status === 'archived' || (id !== root._id && (media.assetClass === 'VID' || !version.mimeType.startsWith('image/')))) return null;
+    if (!version || version.excluded || version.processingState !== 'ready' || !media || media.projectId !== grant.projectId || media.status === 'archived' || (id !== root._id && (media.assetClass === 'VID' || !version.mimeType.startsWith('image/')))) return null;
     const key = args.variant === 'poster' ? version.posterKey : version.originalKey;
     return key ? { key, mimeType: args.variant === 'poster' ? 'image/jpeg' : version.mimeType, expiresAt: grant.expiresAt } : null;
   },

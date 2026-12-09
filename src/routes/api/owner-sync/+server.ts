@@ -11,7 +11,8 @@ function syncError(cause: unknown): Response | never {
   const code = data && typeof data === 'object' && 'code' in data ? data.code : null;
   if (code === 'SYNC_TARGET_CONFLICT') return json({ message: 'A target with this name already exists. Choose it or change the name.', existingRunId: data && typeof data === 'object' && 'existingRunId' in data ? data.existingRunId : undefined }, { status: 409, headers: { 'cache-control': 'private, no-store' } });
   if (code === 'SYNC_REPLACEMENT_UNAVAILABLE') throw error(409, 'The exact connected target must be deleted before replacement. Reload if the chosen connection has changed.');
-  if (code === 'SYNC_FOLDER_LOCKED') throw error(409, 'This folder is locked by Creative Studio Pro and cannot be connected to Trailer Feed. Copy its deliverables into an ordinary folder and connect that folder instead.');
+  if (code === 'SYNC_FOLDER_LOCKED') throw error(409, 'This folder is managed by Creative Studio Pro. Use the project-root connection and select its exact original versions to publish without copying or unlocking it.');
+  if (code === 'GRANT_VERSION_EXCLUDED') throw error(409, 'Excluded takes cannot be published. Restore the take, then confirm Sync again after its withdrawal is complete.');
   if (code === 'SYNC_PROJECT_UNAVAILABLE' || code === 'SYNC_FOLDER_UNAVAILABLE' || code === 'SYNC_CONNECTION_UNAVAILABLE' || code === 'SYNC_BATCH_UNAVAILABLE' || code === 'SYNC_VERSION_UNAVAILABLE') throw error(404, 'Selected source or connection is unavailable');
   if (code === 'SYNC_SELECTION_CHANGED' || code === 'SYNC_CONFIRMATION_CHANGED' || code === 'SYNC_CONNECTION_CHANGED' || code === 'SYNC_REACTIVATION_UNAVAILABLE') throw error(409, 'Selection or destination consent changed. Reload and confirm the exact version again.');
   if (code === 'SYNC_VERSION_ALREADY_SELECTED') throw error(409, 'This version already has a saved sync operation. Retry its failed delivery or use Sync again after disconnection.');
@@ -27,6 +28,12 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
   const folderId = url.searchParams.get('folderId') || undefined;
   if (!projectId || projectId.length > 128 || (folderId && folderId.length > 128)) throw error(400, 'Project required');
   try {
+    if (url.searchParams.get('statusOnly') === '1') {
+      const snapshot = await db().query(internal.destinationSync.snapshot, { projectId: projectId as Id<'projects'> });
+      const unsyncs = await db().query(internal.destinationUnsync.snapshot, { projectId: projectId as Id<'projects'> });
+      const refreshes = await db().query(internal.destinationRefresh.snapshot, { projectId: projectId as Id<'projects'> });
+      return json({ ...snapshot, unsyncs, refreshes }, { headers: { 'cache-control': 'private, no-store' } });
+    }
     const workspace = await db().query(internal.destinationSync.workspace, { projectId, folderId });
     const reconciliation = await db().action(internal.destinationDelivery.reconcile, { projectId });
     const snapshot = await db().query(internal.destinationSync.snapshot, { projectId: projectId as Id<'projects'> });
@@ -57,7 +64,8 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
     }
     if (body.action === 'refresh') {
       if (typeof body.jobId !== 'string' || typeof body.operationId !== 'string' || !Number.isSafeInteger(body.expectedGeneration) || body.expectedGeneration < 1 || (body.expectedMetadataUpdatedAt !== null && (!Number.isSafeInteger(body.expectedMetadataUpdatedAt) || body.expectedMetadataUpdatedAt < 0))) throw error(400, 'Exact published version and metadata revision required');
-      return json(await db().mutation(internal.destinationRefresh.confirm, { jobId: body.jobId as Id<'syncOutbox'>, operationId: body.operationId, expectedGeneration: body.expectedGeneration, expectedMetadataUpdatedAt: body.expectedMetadataUpdatedAt }), { headers: { 'cache-control': 'private, no-store' } });
+      if (body.intent !== undefined && body.intent !== 'refresh-source') throw error(400, 'Supported refresh intent required');
+      return json(await db().mutation(internal.destinationRefresh.confirm, { jobId: body.jobId as Id<'syncOutbox'>, operationId: body.operationId, intent: body.intent, expectedGeneration: body.expectedGeneration, expectedMetadataUpdatedAt: body.expectedMetadataUpdatedAt }), { headers: { 'cache-control': 'private, no-store' } });
     }
     if (body.action === 'unsync') {
       if (typeof body.jobId !== 'string' || !Number.isSafeInteger(body.expectedGeneration) || body.expectedGeneration < 1) throw error(400, 'Exact selected version and consent generation required');

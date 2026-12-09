@@ -3,21 +3,21 @@ import { internalMutation, internalQuery } from './_generated/server';
 import { internal } from './_generated/api';
 import { owner } from './personal';
 import { randomSecret } from './lib/reviewAccess';
+import type { MutationCtx } from './_generated/server';
+import type { Id } from './_generated/dataModel';
 
-export const confirm = internalMutation({
-  args: { jobId: v.id('syncOutbox'), expectedGeneration: v.number() },
-  handler: async (ctx, args) => {
-    const profile = await owner(ctx);
+/** Trusted callers already authorized the source owner; no interactive session is needed by source-app writes. */
+export async function withdrawPublication(ctx: MutationCtx, ownerId: Id<'appUsers'>, args: { jobId: Id<'syncOutbox'>; expectedGeneration: number }) {
     const job = await ctx.db.get(args.jobId);
     const project = job && await ctx.db.get(job.projectId);
     const connection = job && await ctx.db.get(job.connectionId);
-    if (!job || !project || project.createdBy !== profile._id || project.archived || !connection || connection.createdBy !== profile._id || job.consentGeneration !== args.expectedGeneration || job.state === 'source_deleted') throw new ConvexError({ code: 'SYNC_UNSYNC_UNAVAILABLE' });
+    if (!job || !project || project.createdBy !== ownerId || project.archived || !connection || connection.createdBy !== ownerId || job.consentGeneration !== args.expectedGeneration || job.state === 'source_deleted') throw new ConvexError({ code: 'SYNC_UNSYNC_UNAVAILABLE' });
     const existing = await ctx.db.query('destinationUnsyncs').withIndex('by_job', q => q.eq('jobId', job._id)).unique();
     if (existing) return { unsyncId: existing._id };
     const history = await ctx.db.query('syncOutbox').withIndex('by_source_version', q => q.eq('connectionId', job.connectionId).eq('versionId', job.versionId)).collect();
     if (history.some(item => item.consentGeneration > job.consentGeneration)) throw new ConvexError({ code: 'SYNC_SELECTION_CHANGED' });
     const grant = await ctx.db.query('publicationGrants').withIndex('by_destination_version', q => q.eq('destinationKey', 'trailer-feed').eq('versionId', job.versionId)).unique();
-    if (!grant || grant.createdBy !== profile._id || grant.consentGeneration !== job.consentGeneration) throw new ConvexError({ code: 'SYNC_UNSYNC_UNAVAILABLE' });
+    if (!grant || grant.createdBy !== ownerId || grant.consentGeneration !== job.consentGeneration) throw new ConvexError({ code: 'SYNC_UNSYNC_UNAVAILABLE' });
     await ctx.db.patch(grant._id, { revokedAt: Date.now() });
     await ctx.db.patch(job._id, { state: 'disconnected', targetState: 'unsync_pending', targetConsentGeneration: undefined, attemptToken: undefined, leaseUntil: undefined, lastError: 'Unsync saved; target suppression pending', updatedAt: Date.now() });
     const batch = await ctx.db.get(job.batchId);
@@ -39,6 +39,11 @@ export const confirm = internalMutation({
     const unsyncId = await ctx.db.insert('destinationUnsyncs', { jobId: job._id, projectId: job.projectId, sourceAssetId: job.assetId, sourceVersionId: job.versionId, consentGeneration: job.consentGeneration, state: 'queued', attempts: 0, nextAttemptAt: Date.now(), createdAt: Date.now(), updatedAt: Date.now() });
     await ctx.scheduler.runAfter(0, internal.destinationDelivery.unsyncVersion, { unsyncId });
     return { unsyncId };
+}
+export const confirm = internalMutation({
+  args: { jobId: v.id('syncOutbox'), expectedGeneration: v.number() },
+  handler: async (ctx, args) => {
+    return withdrawPublication(ctx, (await owner(ctx))._id, args);
   },
 });
 export const claim = internalMutation({

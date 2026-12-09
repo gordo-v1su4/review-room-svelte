@@ -2,6 +2,7 @@ import { purgeDependencyBatch } from './lib/archivePurge';
 import { sourceDeleted } from './destinationRemovals';
 import { parseVersionMetadata, writeVersionMetadata } from './lib/versionMetadata';
 import { ensureVersionRatings, versionFeedback, writeVersionRating } from './lib/versionRatings';
+import { refreshPublishedVersion } from './lib/portfolioUpdates';
 import { importedMediaMetadata } from './lib/sourceImport';
 import { v, ConvexError } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -570,6 +571,8 @@ export const migrateVersionRatings = internalMutation({
       if (!asset) throw new Error('Asset unavailable');
       await ownedProject(ctx, asset.projectId, true);
       await ensureVersionRatings(ctx, asset);
+      const versions = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', asset._id)).collect();
+      for (const version of versions) await refreshPublishedVersion(ctx, version._id);
     }
     return { migrated: [...new Set(assetIds)].length };
   },

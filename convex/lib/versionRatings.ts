@@ -1,6 +1,7 @@
 import { ConvexError } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
+import { refreshPublishedVersion } from './portfolioUpdates';
 
 /** Canonical shared fields for an exact take. Legacy stars belong only to the captured current take. */
 export function versionFeedback(asset: Doc<'videos'>, version: Doc<'assetVersions'>) {
@@ -42,5 +43,6 @@ export async function writeVersionRating(ctx: MutationCtx, assetId: Id<'videos'>
   await ctx.db.patch(versionId, { rating, sourceRevision, updatedAt });
   await ctx.db.patch(assetId, { versionsUpdatedAt: updatedAt, updatedAt,
     ...(asset.currentVersionId === versionId ? { rating } : {}) });
+  await refreshPublishedVersion(ctx, versionId);
   return { versionId, rating, source_revision: sourceRevision };
 }

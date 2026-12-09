@@ -1,12 +1,12 @@
 # Control exact-version portfolio publication with Send to and automatic update/withdrawal
 
-Status: In progress
+Status: Source candidate implemented; independent review and integrated acceptance pending
 Tracker: https://github.com/gordo-v1su4/review-room-svelte/issues/43
 Umbrella: https://github.com/gordo-v1su4/review-room-svelte/issues/40
-Owner: /root/implement_delivery
-Checkout: C:\Users\Gordo\.codex\worktrees\rr-portfolio-delivery\review-room-svelte
+Owner: `/root/implement_delivery`, sole isolated writer
+Checkout: `C:\Users\Gordo\.codex\worktrees\rr-portfolio-delivery\review-room-svelte`, branch `codex/rr-portfolio-delivery`, base `2120f05`
 
-Read the live GitHub issue before implementation and before closure. GitHub owns current criteria/state; the adjacent spec and contract own the bounded local handoff. All owner test-seam/default/migration confirmations are recorded in spec.md. Acceptance evidence belongs under the exact remote checklist wording. No criterion is complete yet.
+Read the live GitHub issue before implementation and before closure. GitHub owns current criteria/state; the adjacent spec and contract own the bounded local handoff. All owner test-seam/default/migration confirmations are recorded in spec.md. Criterion-specific source and fixture evidence is in [delivery-evidence.md](../delivery-evidence.md). Keep the issue open for integrated acceptance.
 
 ## Dependencies
 

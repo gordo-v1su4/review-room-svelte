@@ -1,6 +1,7 @@
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import { ensureVersionRatings, versionFeedback } from './versionRatings';
+import { withdrawPublication } from '../destinationUnsync';
 
 /**
  * Make one version the asset's current version (Creative Studio Pro's "pick").
@@ -36,6 +37,14 @@ export async function setVersionExclusion(ctx: MutationCtx, ownerId: Id<'appUser
     const changedAt = Math.max(Date.now(), (version.updatedAt ?? version.createdAt) + 1, (asset.versionsUpdatedAt ?? 0) + 1);
     await ctx.db.patch(versionId, { excluded, updatedAt: changedAt });
     await ctx.db.patch(asset._id, { versionsUpdatedAt: changedAt });
+  }
+  if (excluded) {
+    const grant = await ctx.db.query('publicationGrants').withIndex('by_destination_version', q => q.eq('destinationKey', 'trailer-feed').eq('versionId', versionId)).unique();
+    if (grant && grant.createdBy === ownerId) {
+      const jobs = await ctx.db.query('syncOutbox').withIndex('by_version', q => q.eq('versionId', versionId)).collect();
+      for (const job of jobs.filter(item => item.consentGeneration === grant.consentGeneration && item.state !== 'source_deleted')) await withdrawPublication(ctx, ownerId, { jobId: job._id, expectedGeneration: job.consentGeneration });
+      if (grant.revokedAt === undefined) await ctx.db.patch(grant._id, { revokedAt: Date.now() });
+    }
   }
   return { versionId, assetId: asset._id, excluded };
 }
