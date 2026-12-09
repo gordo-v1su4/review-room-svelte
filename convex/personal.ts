@@ -17,6 +17,7 @@ import { fileAsTake, moveMisfiled } from './lib/misfiled';
 import { copyAssetsToFolder, sharedStorageKeys } from './lib/assetCopy';
 import { designateShow, proposeWholeWork } from './lib/showIdentity';
 import { assertFolderChangeable } from './lib/folderLock';
+import { versionFilename } from './lib/versionFilename';
 
 const OWNER_EMAIL = "owner@review-room.invalid";
 type Ctx = QueryCtx | MutationCtx;
@@ -114,7 +115,7 @@ async function versionDetailsOf(ctx: Ctx, version: Doc<'assetVersions'>) {
   return { id: version._id, assetId: version.assetId, version: version.version,
     processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: !!(job?.status === "ready" && job.spriteKey),
     sizeBytes: version.sizeBytes, mimeType: version.mimeType, excluded: !!version.excluded,
-    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null, ...versionFeedback(asset, version) };
+    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null, originalFilename: versionFilename(version, asset), ...versionFeedback(asset, version) };
 }
 
 // Observation exposes no storage keys, credentials or review-link tokens.
@@ -161,7 +162,7 @@ export const changes = internalQuery({
   },
 });
 
-async function deleteOwnedAssets(ctx: MutationCtx, projectId: Id<'projects'>, assetIds: Id<'videos'>[], allowArchived = false, purgeOwnerId?: Id<'appUsers'>) {
+export async function deleteOwnedAssets(ctx: MutationCtx, projectId: Id<'projects'>, assetIds: Id<'videos'>[], allowArchived = false, purgeOwnerId?: Id<'appUsers'>) {
     if (purgeOwnerId) {
       const project = await ctx.db.get(projectId);
       if (!project || project.createdBy !== purgeOwnerId || !project.archived || !project.purgeStartedAt) throw new Error('Purge project unavailable');

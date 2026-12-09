@@ -10,6 +10,8 @@ export type LiveVersion = {
   id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean;
   sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null;
   rating?: number; source_revision?: number;
+  /** This take's own original filename (older takes report the asset's). */
+  originalFilename?: string | null;
 };
 /** One changed asset: its review state and what its current version (the pick) now is. */
 export type LiveAsset = {
@@ -102,7 +104,8 @@ export function planLiveRefresh(held: LiveHeld, changes: LiveChanges): LivePlan 
     updated: [...rows.values()].filter(asset => heldIds.has(asset.id)),
     removed: mine.filter(asset => gone.has(asset.id)).map(asset => asset.id),
     details: [...incoming.values()].filter(version => shown.has(version.id) && !held.unsaved.has(version.id)
-      && version.metadataUpdatedAt !== (known.get(version.id)?.metadataUpdatedAt ?? null)),
+      && (version.metadataUpdatedAt !== (known.get(version.id)?.metadataUpdatedAt ?? null)
+        || (version.originalFilename ?? null) !== (known.get(version.id)?.originalFilename ?? null))),
   };
 }
 

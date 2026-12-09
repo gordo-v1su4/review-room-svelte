@@ -38,6 +38,12 @@ export function automationError(cause: unknown) {
     ['Folder link must be', 400],
     ['Folder link requires', 403],
     ['Version not ready', 409],
+    ['Delete denied', 403],
+    ['Version is current', 409],
+    ['Version is the only version', 409],
+    ['Version is published', 409],
+    ['Processing in progress', 409],
+    ['Replacement upload in progress', 409],
     ['Asset is not ready', 409],
     ['Invalid cursor', 400],
     ['Asset code must be', 400],
@@ -48,6 +54,7 @@ export function automationError(cause: unknown) {
     ['Upload in progress in this folder', 409],
     ['Parent folder belongs', 400],
     ['Folder cycle', 400],
+    ['Original filename must', 400],
     ['unavailable', 404],
     ['Invalid brand color', 400],
     ['ArgumentValidationError', 400],
@@ -58,7 +65,9 @@ export function automationError(cause: unknown) {
   // Messages written for API callers are passed through whole; everything else maps to its fragment.
   const lockDetail = message.match(/Folder is locked: .*? in Review Room/)?.[0] ?? message.match(/Asset code must be .*?BLR_S1_TRL01/)?.[0]
     ?? message.match(/Folder link must be .*?500 characters/)?.[0] ?? message.match(/Folder link requires a locked folder owned by the caller/)?.[0]
-    ?? message.match(/Version not ready: processing is [a-z]+/)?.[0] ?? message.match(/Version unavailable: its asset is archived/)?.[0];
+    ?? message.match(/Version not ready: processing is [a-z]+/)?.[0] ?? message.match(/Version unavailable: its asset is archived/)?.[0]
+    ?? message.match(/Delete denied: .*? owned by this credential/)?.[0] ?? message.match(/Version is (?:current|the only version|published): [^\n]*/)?.[0]
+    ?? message.match(/Original filename must be [^\n]*/)?.[0];
   const publicMessage = result?.[0] === 'ArgumentValidationError' || result?.[0] === 'InvalidId' ? 'Request contains an invalid ID or argument' : lockDetail ?? result?.[0] ?? 'Automation request failed';
   return json({ error: publicMessage },
     { status: result?.[1] ?? 500, headers: { 'cache-control': 'no-store' } });

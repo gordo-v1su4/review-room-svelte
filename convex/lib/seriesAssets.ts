@@ -2,6 +2,7 @@ import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import { ensureVersionRatings, versionFeedback } from './versionRatings';
 import { withdrawPublication } from '../destinationUnsync';
+import { keepLegacyVersionFilenames, versionFilename } from './versionFilename';
 
 /**
  * Make one version the asset's current version (Creative Studio Pro's "pick").
@@ -17,8 +18,11 @@ export async function setCurrentAssetVersion(ctx: MutationCtx, ownerId: Id<'appU
   await ensureVersionRatings(ctx, asset);
   const job = await ctx.db.query('mediaJobs').withIndex('by_version', q => q.eq('versionId', version._id)).unique();
   const ready = job?.status === 'ready';
+  const originalFilename = versionFilename(version, asset);
+  if (originalFilename !== asset.originalFilename) await keepLegacyVersionFilenames(ctx, asset);
   await ctx.db.patch(asset._id, {
     rating: versionFeedback(asset, version).rating,
+    originalFilename,
     currentVersionId: version._id, storageKey: version.originalKey, mimeType: version.mimeType, sizeBytes: version.sizeBytes,
     thumbnailKey: (ready ? job.thumbnailKey : undefined) ?? version.posterKey, spriteKey: ready ? job.spriteKey : undefined,
     ...versionDimensions(version, ready ? job : null),
@@ -66,7 +70,7 @@ export type ChangeFeed = {
   assets: { assetId: Id<'videos'>; folderId: Id<'projectFolders'> | null; assetCode: string | null; title: string; status: Doc<'videos'>['status'];
     currentVersionId: Id<'assetVersions'> | null; misfiled: boolean; copiedFromAssetId: Id<'videos'> | null; updatedAt: number }[];
   versions: { versionId: Id<'assetVersions'>; assetId: Id<'videos'>; version: number; isCurrent: boolean; processingState: Doc<'assetVersions'>['processingState'];
-    mimeType: string; createdAt: number; metadataUpdatedAt: number | null; excluded: boolean; rating: number; source_revision: number }[];
+    mimeType: string; createdAt: number; metadataUpdatedAt: number | null; excluded: boolean; originalFilename: string; rating: number; source_revision: number }[];
   /** Assets that no longer exist, e.g. a misfiled drop that became another shot's take. */
   removedAssets: { assetId: Id<'videos'>; folderId: Id<'projectFolders'> | null; mergedIntoAssetId: Id<'videos'> | null; reason: string; removedAt: number }[];
 };
@@ -112,7 +116,7 @@ export async function changesSince(ctx: QueryCtx | MutationCtx, projectId: Id<'p
       .sort((a, b) => a.updatedAt - b.updatedAt),
     versions: changed.assets.flatMap(({ asset, versions }) => versions.map(version => ({ versionId: version._id, assetId: asset._id, version: version.version,
       isCurrent: version._id === asset.currentVersionId, processingState: version.processingState, mimeType: version.mimeType, createdAt: version.createdAt,
-      metadataUpdatedAt: version.metadataUpdatedAt ?? null, excluded: !!version.excluded, ...versionFeedback(asset, version) }))),
+      metadataUpdatedAt: version.metadataUpdatedAt ?? null, excluded: !!version.excluded, originalFilename: versionFilename(version, asset), ...versionFeedback(asset, version) }))),
     removedAssets: changed.removed.map(row => ({ assetId: row.assetId, folderId: row.folderId ?? null, mergedIntoAssetId: row.mergedIntoAssetId ?? null, reason: row.reason, removedAt: row.removedAt })),
   };
 }

@@ -2,6 +2,7 @@ import type { MutationCtx } from '../_generated/server';
 import type { Doc, Id } from '../_generated/dataModel';
 import { codeFromFilename } from './shotCode';
 import { isLockedFolder } from './folderLock';
+import { keepLegacyVersionFilenames, versionFilename } from './versionFilename';
 import { findAssetByCode } from './personalCommands';
 import { ensureVersionRatings, versionFeedback } from './versionRatings';
 
@@ -39,7 +40,8 @@ export async function fileAsTake(ctx: MutationCtx, ownerId: Id<'appUsers'>, asse
   const current = moving.find(version => version._id === stray.currentVersionId);
   if (stray.currentVersionId && !current) throw new Error('Version unavailable');
   let next = Math.max(0, ...existing.map(version => version.version));
-  for (const version of moving) await ctx.db.patch(version._id, { assetId: shot._id, version: ++next, rating: versionFeedback(stray, version).rating, updatedAt: Date.now() });
+  await keepLegacyVersionFilenames(ctx, shot);
+  for (const version of moving) await ctx.db.patch(version._id, { assetId: shot._id, version: ++next, originalFilename: versionFilename(version, stray), rating: versionFeedback(stray, version).rating, updatedAt: Date.now() });
   for (const job of await ctx.db.query('mediaJobs').withIndex('by_asset', q => q.eq('assetId', stray._id)).collect()) await ctx.db.patch(job._id, { assetId: shot._id });
   for (const comment of await ctx.db.query('comments').withIndex('by_video', q => q.eq('videoId', stray._id)).collect()) {
     await ctx.db.patch(comment._id, { videoId: shot._id });

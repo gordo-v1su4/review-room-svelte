@@ -47,6 +47,7 @@ export function displayVersionMetadata(
   return importedVersionMetadataFallback(imports, assetId, versionId, versions);
 }
 
-export function versionedSourceFile(sourceFile: Pick<File, 'name' | 'type'>, mimeType: string): Pick<File, 'name' | 'type'> {
-  return { ...sourceFile, type: mimeType };
+/** The file details shown for one version: its own original filename when it has one, and its MIME type. */
+export function versionedSourceFile(sourceFile: Pick<File, 'name' | 'type'>, mimeType: string, originalFilename?: string | null): Pick<File, 'name' | 'type'> {
+  return { ...sourceFile, ...(originalFilename ? { name: originalFilename } : {}), type: mimeType };
 }

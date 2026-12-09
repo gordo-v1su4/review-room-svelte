@@ -144,13 +144,14 @@ const applicationTables = {
     updatedAt: v.number(),
   }).index('by_source', ['sourceApp', 'sourceProjectId']).index('by_project', ['projectId']),
 
-  // Assets removed in a way an integration must hear about (a misfiled drop filed as another shot's take).
+  // Assets removed in a way an integration must hear about: a misfiled drop filed as another shot's take,
+  // or an asset its owning automation credential deleted from a locked folder.
   removedAssets: defineTable({
     projectId: v.id("projects"),
     assetId: v.id("videos"),
     folderId: v.optional(v.id("projectFolders")),
     mergedIntoAssetId: v.optional(v.id("videos")),
-    reason: v.literal("filed_as_take"),
+    reason: v.union(v.literal("filed_as_take"), v.literal("deleted")),
     // Preserve recovery provenance if the original card was merged into another asset.
     legacyRating: v.optional(v.object({ rating: v.number(), versionId: v.optional(v.id('assetVersions')), capturedAt: v.number() })),
     removedAt: v.number(),
@@ -314,6 +315,8 @@ const applicationTables = {
     // A reversible per-take decision; the original and sibling versions remain untouched.
     excluded: v.optional(v.boolean()),
     creativeMetadata: v.optional(creativeMetadata),
+    // This take's own file name (e.g. Higgsfield's hf_… name). Older versions without one show the asset's originalFilename.
+    originalFilename: v.optional(v.string()),
     metadataUpdatedAt: v.optional(v.number()),
     // Last change to processing state, asset membership or number; the changes feed reads it.
     updatedAt: v.optional(v.number()),

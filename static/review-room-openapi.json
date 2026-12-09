@@ -1125,6 +1125,28 @@
         }
       }
     },
+    "/api/v1/assets/{assetId}": {
+      "delete": {
+        "operationId": "deleteAsset",
+        "summary": "Permanently delete one asset (all versions, stored media, notes) that sits directly in a locked folder owned by the calling credential (media:upload). Files a copy elsewhere still uses are kept. The changes feed reports it in removedAssets with reason \"deleted\". Repeating with the same Idempotency-Key returns the same result.",
+        "parameters": [
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[a-zA-Z0-9._:-]{8,128}$" } }
+        ],
+        "responses": { "200": { "description": "Returns assetId, assetCode and deletedVersionIds." }, "400": { "description": "Invalid request" }, "401": { "description": "Credential required" }, "403": { "description": "Scope denied, or the asset is not in a locked folder owned by this credential" }, "404": { "description": "Asset unavailable" }, "409": { "description": "Upload or processing in progress, or idempotency conflict" } }
+      }
+    },
+    "/api/v1/versions/{versionId}": {
+      "delete": {
+        "operationId": "deleteVersion",
+        "summary": "Permanently delete one version (row, original, poster, derivatives) of an asset in a locked folder owned by the calling credential (media:upload). The current version and the only version are refused. The version stops appearing in the changes feed's versions. Repeating with the same Idempotency-Key returns the same result.",
+        "parameters": [
+          { "name": "versionId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[a-zA-Z0-9._:-]{8,128}$" } }
+        ],
+        "responses": { "200": { "description": "Returns versionId, assetId and version number." }, "400": { "description": "Invalid request" }, "401": { "description": "Credential required" }, "403": { "description": "Scope denied, or the asset is not in a locked folder owned by this credential" }, "404": { "description": "Version unavailable" }, "409": { "description": "Version is current or the only version (make another version current first), processing in progress, published, or idempotency conflict" } }
+      }
+    },
     "/api/v1/versions/{versionId}/exclusion": {
       "put": {
         "operationId": "setVersionExcluded",
@@ -1135,6 +1157,18 @@
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["excluded"], "additionalProperties": false, "properties": { "excluded": { "type": "boolean" } } } } } },
         "responses": { "200": { "description": "Returns versionId, assetId and excluded; changes feed reports versions[].excluded." }, "400": { "description": "Invalid request" }, "401": { "description": "Credential required" }, "403": { "description": "Scope denied" }, "404": { "description": "Version unavailable" }, "409": { "description": "Idempotency conflict" } }
+      }
+    },
+    "/api/v1/versions/{versionId}/original-filename": {
+      "put": {
+        "operationId": "setVersionOriginalFilename",
+        "summary": "Set one version's original filename (e.g. a Higgsfield hf_… render name) without changing other versions, the pick, review status or media (media:upload). When the version is current, the asset's originalFilename follows. Idempotent; recorded in the credential's activity as media:version-original-filename.",
+        "parameters": [
+          { "name": "versionId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[a-zA-Z0-9._:-]{8,128}$" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["originalFilename"], "additionalProperties": false, "properties": { "originalFilename": { "type": "string", "minLength": 1, "maxLength": 240, "description": "Trimmed; no slashes or control characters." } } } } } },
+        "responses": { "200": { "description": "Returns versionId, assetId and originalFilename; changes feed reports versions[].originalFilename.", "content": { "application/json": { "schema": { "type": "object", "required": ["versionId", "assetId", "originalFilename"], "properties": { "versionId": { "type": "string" }, "assetId": { "type": "string" }, "originalFilename": { "type": "string" } } } } } }, "400": { "description": "Invalid name or request" }, "401": { "description": "Credential required" }, "403": { "description": "Scope denied" }, "404": { "description": "Version unavailable" }, "409": { "description": "Idempotency conflict" } }
       }
     },
     "/api/v1/assets/{assetId}/current-version": {
@@ -1261,7 +1295,7 @@
     "/api/v1/projects/{projectId}/changes": {
       "get": {
         "operationId": "listChanges",
-        "summary": "Assets and versions changed after a cursor, for one project or one folder (media:read). Start with since=0 and pass back the returned cursor. Items changed within two seconds of the cursor may repeat: treat the feed as upserts keyed by assetId/versionId. Each asset reports status, currentVersionId (the pick), misfiled, and copiedFromAssetId for workspace copies made for Trailer Feed (copies keep the code; ignore them when matching shots). Each version reports excluded (false for legacy takes). An exclusion or restore returns that old version again after the stored cursor. removedAssets lists items that no longer exist because a misfiled drop was filed as another shot's take (mergedIntoAssetId). Other deletions are not reported.",
+        "summary": "Assets and versions changed after a cursor, for one project or one folder (media:read). Start with since=0 and pass back the returned cursor. Items changed within two seconds of the cursor may repeat: treat the feed as upserts keyed by assetId/versionId. Each asset reports status, currentVersionId (the pick), misfiled, and copiedFromAssetId for workspace copies made for Trailer Feed (copies keep the code; ignore them when matching shots). Each version reports excluded (false for legacy takes) and originalFilename (its own upload name; older takes report the asset's). An exclusion or restore returns that old version again after the stored cursor. removedAssets lists items that no longer exist: a misfiled drop filed as another shot's take (reason filed_as_take, mergedIntoAssetId), or an asset deleted through DELETE /api/v1/assets/{assetId} (reason deleted). Workspace deletions are not reported. Deleted versions simply stop appearing.",
         "parameters": [
           {
             "name": "projectId",

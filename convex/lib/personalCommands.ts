@@ -8,6 +8,7 @@ import { parseProductionCode } from './shotCode';
 import { designateShow, occupiedShowCodes, showForLocation, type ShowDesignation } from './showIdentity';
 import { shotForDroppedFile } from './misfiled';
 import { isLockedFolder } from './folderLock';
+import { keepLegacyVersionFilenames } from './versionFilename';
 import { assertFolderChangeable, assertSubtreeChangeable, requireFolderLink, type FolderActor, type FolderOwnerApp } from './folderLock';
 
 function title(value: string, kind: string) {
@@ -228,6 +229,8 @@ export async function finalizePersonalUpload(ctx: MutationCtx, ownerId: Id<'appU
     await ensureVersionRatings(ctx, existing);
     const versions = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', assetId!)).collect();
     version = Math.max(0, ...versions.map(item => item.version)) + 1;
+    // The asset's name follows the new current version below; older versions keep theirs.
+    if (!session.keepCurrentVersion || !existing.currentVersionId) await keepLegacyVersionFilenames(ctx, existing);
   } else {
     const number = await reserveAssetNumber(ctx, project.createdBy);
     const assetClass = isImage ? 'IMG' : 'VID';
@@ -245,7 +248,7 @@ export async function finalizePersonalUpload(ctx: MutationCtx, ownerId: Id<'appU
     await ctx.db.patch(project._id, { nextAssetNumber: number + 1, updatedAt: now });
   }
   const versionId = await ctx.db.insert('assetVersions', {
-    assetId, version, rating: 0, sourceRevision: 0, originalKey: session.objectKey, posterKey: args.posterKey,
+    assetId, version, rating: 0, sourceRevision: 0, originalKey: session.objectKey, posterKey: args.posterKey, originalFilename: session.originalFilename,
     mimeType: session.mimeType, sizeBytes: session.sizeBytes, etag: args.etag,
     processingState: processing ? 'processing' : 'ready', createdAt: now, updatedAt: now,
     ...(isImage ? {} : { durationSec: args.durationSec }), width: args.width, height: args.height,
