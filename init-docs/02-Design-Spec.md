@@ -75,6 +75,10 @@ The second-most-important component after the card. Collapsible, integrated into
 
 **Video review:** single-click opens the side viewer. Double-click opens focused review; the folder breadcrumb returns to browsing without clearing its selection or filters.
 
+**Planned version-drop and delivery controls:** dropping a file onto an existing card opens a confirmation naming the target asset and its next version; use wording that works for every production kind. Near the selected version, show a small labelled destination-state marker and an eligible Sync/Retry action using existing control and semantic-color tokens. Keep selection highlighting separate from delivery state. The product rules and outstanding choices are in PRD §6, Show naming, versions and destination delivery.
+
+**Planned version-specific stars:** selecting another version changes the rating shown by the card and review controls to that version's own rating. Editing those stars targets that selected take. See the planned rating rules and migration decision in PRD §6.
+
 **States to design:** default · hover · selected · viewed · commented · approved · needs-changes · uploading · processing-thumbnail · error/missing.
 
 **Scrim treatment (important):** thumbnails vary wildly in brightness and hue, so a grid of them can read as chaotic against neutral chrome. Apply a consistent subtle bottom gradient scrim behind on-thumbnail text/pills and keep pill styling uniform, so the grid stays calm no matter what's in the frames.
@@ -93,6 +97,12 @@ A heart/favorite may exist as an internal admin marker, but client-facing langua
 Simple and fast: a box, an "Add comment" button, and an optional "use current time" toggle for video that pins the comment to the playhead and seeks back on click. Still images hide the time toggle. List below with author initials, name, production/reviewer color, and time when applicable. Comment count appears on the card; an asset with comments visually reads as "feedback received." New comments also mark the asset as needing attention until an admin reviews it. Admins can react with a tiny fixed emoji set (thumbs up, thumbs down, fire, heart) or mark comments handled instead of replying when acknowledgement is enough. In table view, favor open notes from the other side and collapse extra history behind "N more notes" rather than turning the row into a full transcript. No threading in MVP.
 
 Publish & share is the shared publishing hub, with Upload, Private review, Video embeds, Showcase, and owner-only Destinations tabs. Keep the existing compact typography, smoked surface, small control corners and 28px square borderless close button. The desktop hub is slightly wider and taller (480px by 650px, bounded by the viewport); tabs wrap on narrow screens. Destinations includes an app selector (currently Trailer Feed) and a source-project selector. A project or folder can publish all current unsynced video versions in one confirmation; Choose versions is the alternative for individual selection. Future uploads remain private. Work project by project. All input and dropdown triggers match the 28px desktop tabs; menu rows stay compact. Destination sync and upload controls reuse the same dark dropdown menu. Media-type filter buttons are borderless; selection uses a quiet filled surface.
+
+**Planned Send to shortcut:** expose Send to from the checked-card selection toolbar and folder actions. Open the existing Destinations workflow with that source preselected. Keep target creation/connection and saved delivery in that same workflow, following PRD §6. Review Room remains the media source for connected apps.
+
+**Planned portfolio selection:** provide exact-version Publish/Sync and Remove from Trailer Feed controls in Review Room. Label portfolio visibility separately from Exclude take and star ratings, so keeping a usable draft private does not require rejecting it. Show the chosen versions and their delivery progress together, following PRD §6.
+
+**Planned show upload confirmations:** for a new whole-work video in a show scope, ask "Is this a trailer?" with Yes/No, then show the proposed complete name with "Use this name?". A declined name opens editing or cancellation. Dropping onto an existing card instead asks to add the displayed next version of that named asset. See PRD §6 for naming rules and pending automatic-numbering defaults.
 
 ## 9. Upload
 
