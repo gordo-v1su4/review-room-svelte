@@ -121,7 +121,7 @@
     busy = true; message = '';
     try {
       await post({action:'refresh',jobId:refreshIntent.job.id,operationId:refreshIntent.operationId,intent:'refresh-source',expectedGeneration:refreshIntent.job.consentGeneration,expectedMetadataUpdatedAt:refreshIntent.preview.expectedMetadataUpdatedAt});
-      refreshIntent = null; refreshConsent = false; message = 'Refresh saved. Existing Trailer Feed edits and published media URLs are retained.'; await load();
+      refreshIntent = null; refreshConsent = false; message = 'Refresh saved. Destination presentation overrides and published media URLs are retained.'; await load();
     } catch (cause) { message = cause instanceof Error ? cause.message : 'Refresh failed. Retry the same confirmation.'; }
     finally { busy = false; }
   }

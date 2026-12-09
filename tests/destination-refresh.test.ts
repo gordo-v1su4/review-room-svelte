@@ -34,7 +34,7 @@ test('rating edits automatically deliver exact-version canonical snapshots and n
   expect(updates).toHaveLength(1);
   const claim = await t.mutation(internal.destinationRefresh.claim, { refreshId: updates[0].id });
   const payload = JSON.parse(claim!.payloadJson);
-  expect(payload).toMatchObject({ intent: 'refresh-source', rating: 5, source_revision: 1, source_version_id: version, consent_generation: 1, poster_url: '' });
+  expect(payload).toMatchObject({ intent: 'refresh-source', rating: 5, source_revision: 1, source_version_id: version, consent_generation: 1, poster_url: null });
   expect(payload.media_url).toBe(rootPayload.media_url);
   const privateTake = await t.run(ctx => ctx.db.insert('assetVersions', { assetId: asset, version: 2, originalKey: 'private/new-take', mimeType: 'video/mp4', sizeBytes: 100, processingState: 'ready', createdAt: 2 }));
   await t.mutation(internal.personal.updateAssetReview, { assetId: asset, versionId: privateTake, rating: 5, expectedSourceRevision: 0 });
@@ -168,7 +168,7 @@ test('the delivery adapter sends a canonical snapshot and cannot deliver a saved
   try {
     await t.action(internal.destinationDelivery.refreshMetadata, { refreshId: update.id });
     expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({ intent: 'refresh-source', rating: 4, source_revision: 1, source_asset_id: asset, source_version_id: version, poster_url: '' });
+    expect(received[0]).toMatchObject({ intent: 'refresh-source', rating: 4, source_revision: 1, source_asset_id: asset, source_version_id: version, poster_url: null });
     expect((await t.query(internal.destinationRefresh.snapshot, { projectId: project }))[0].state).toBe('complete');
     await t.mutation(internal.personal.updateAssetReview, { assetId: asset, versionId: version, rating: 5 });
     const pending = (await t.query(internal.destinationRefresh.snapshot, { projectId: project }))[1];

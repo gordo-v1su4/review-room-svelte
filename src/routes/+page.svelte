@@ -149,9 +149,13 @@
   }
   async function actOnDelivery(asset: ReviewAsset, state: VersionDelivery) {
     if (state.action !== 'Retry' || !state.job) { if (asset.versionId) sendTo([asset.versionId], state.action === 'Remove' ? 'remove' : state.action === 'Sync again' ? 'sync-again' : undefined, state.job?.connectionId); return; }
-    const response = await fetch('/api/owner-sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state.refreshId ? { action: 'retry-refresh', refreshId: state.refreshId } : { action: 'retry', batchId: state.job.batchId }) });
-    if (!response.ok) feedback = 'Could not retry delivery. Open Destinations to review the saved operation.';
-    await refreshDelivery(projectId);
+    const id = projectId;
+    try {
+      const response = await fetch('/api/owner-sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state.refreshId ? { action: 'retry-refresh', refreshId: state.refreshId } : { action: 'retry', batchId: state.job.batchId }) });
+      if (!response.ok) throw new Error(`Server returned ${response.status}`);
+    } catch (cause) {
+      feedback = `Could not retry delivery (${cause instanceof Error ? cause.message : 'connection failed'}). Open Destinations to review the saved operation.`;
+    } finally { await refreshDelivery(id); }
   }
   let media = $state<ReviewAsset[]>([]);
   let processing = $state.raw<ProcessingUpdate[]>([]);

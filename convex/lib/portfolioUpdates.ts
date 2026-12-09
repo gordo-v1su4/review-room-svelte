@@ -41,7 +41,7 @@ export async function saveSnapshot(ctx: MutationCtx, job: Doc<'syncOutbox'>, ver
   const original = JSON.parse(job.payloadJson);
   const media = (id: string, variant = 'original') => `https://review.v1su4.dev/api/destination-media/${id === version._id || grant.referenceVersionIds.includes(id as Id<'assetVersions'>) ? grant.slug : auxiliary!.slug}/${id}/${variant}`;
   const payloadJson = JSON.stringify({ operation_id: operationId, intent: 'refresh-source', run_id: original.run_id, source_asset_id: asset._id, source_version_id: version._id, source_created_at: original.source_created_at, consent_generation: job.consentGeneration,
-    media_url: original.media_url, poster_url: version.posterKey ? media(version._id, 'poster') : '', ...feedback, metadata,
+    media_url: original.media_url, poster_url: version.posterKey ? media(version._id, 'poster') : null, ...feedback, metadata,
     ...(metadata.gridImageVersionId ? { grid: { source_version_id: metadata.gridImageVersionId, media_url: media(metadata.gridImageVersionId) } } : {}),
     references: metadata.referenceImageVersionIds.map(id => ({ source_version_id: id, media_url: media(id) })) });
   if (new TextEncoder().encode(payloadJson).byteLength > 800000) throw new ConvexError({ code: 'SYNC_BATCH_TOO_LARGE' });

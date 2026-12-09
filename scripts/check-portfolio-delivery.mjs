@@ -5,11 +5,15 @@ const origin = process.env.RR_QA_ORIGIN ?? 'http://127.0.0.1:5278';
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 const requests = [];
+let failRetry = true;
+const pageErrors = [];
+page.on('pageerror', error => pageErrors.push(error.message));
 const versions = ['a', 'b'].map(id => ({ versionId: `version-${id}`, assetId: id, assetCode: `VID_CHECK_${id}`, title: `Clip ${id}`, version: 1, isCurrent: true, expectedMetadataUpdatedAt: null, sourceCreatedAt: 1, images: [], ready: true, excluded: false }));
 const snapshot = { projectTitle: 'Processing checks', folders: [{ id: 'folder', title: '20261002' }], versions, connections: [{ _id: 'connection', folderId: 'folder', targetRunId: 'qa-target' }], items: [], batches: [], unsyncs: [], refreshes: [] };
 await page.route('**/api/owner-processing', route => route.fulfill({ json: [] }));
 await page.route('**/api/owner-changes**', route => route.fulfill({ json: { cursor: '1', assets: [], versions: [], removedAssets: [] } }));
 await page.route('**/api/owner-sync**', async route => {
+  if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'retry' && failRetry) { failRetry = false; await route.abort('connectionfailed'); return; }
   if (route.request().method() === 'POST') { requests.push(route.request().postDataJSON()); await route.fulfill({ json: { ok: true } }); }
   else await route.fulfill({ json: snapshot });
 });
@@ -41,6 +45,10 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Trailer Feed for VID_CHECK_a"]')?.textContent.includes('Syncing'));
   assert.equal(await page.getByLabel('Trailer Feed for VID_CHECK_b', { exact: true }).textContent(), 'Not syncedSync');
   published.state = 'failed';
+  await card.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByText(/Could not retry delivery.*saved operation/).waitFor({ timeout: 5000 });
+  assert.equal(requests.length, 1, 'transport failure must preserve the existing saved operation');
+  assert.deepEqual(pageErrors, []);
   await card.getByRole('button', { name: 'Retry', exact: true }).click();
   assert.deepEqual(requests[1], { action: 'retry', batchId: 'batch-a' });
   published.state = 'synced';
