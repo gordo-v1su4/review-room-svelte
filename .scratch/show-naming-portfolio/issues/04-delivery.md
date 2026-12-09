@@ -1,6 +1,6 @@
 # Control exact-version portfolio publication with Send to and automatic update/withdrawal
 
-Status: Source candidate implemented; independent review and integrated acceptance pending
+Status: In review; source candidate and independent reviews complete, production acceptance pending
 Tracker: https://github.com/gordo-v1su4/review-room-svelte/issues/43
 Umbrella: https://github.com/gordo-v1su4/review-room-svelte/issues/40
 Owner: `/root/implement_delivery`, sole isolated writer

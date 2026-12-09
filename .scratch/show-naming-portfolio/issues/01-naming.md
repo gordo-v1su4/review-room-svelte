@@ -1,6 +1,6 @@
 # Add show identity, confirmed Trailer/Episode names and drop-on-card versions
 
-Status: In Progress
+Status: In review
 Tracker: https://github.com/gordo-v1su4/review-room-svelte/issues/41
 Umbrella: https://github.com/gordo-v1su4/review-room-svelte/issues/40
 Owner: /root/implement_naming

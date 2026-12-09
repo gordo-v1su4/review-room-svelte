@@ -48,6 +48,7 @@ Updated `/docs/review`, `docs/api/destination-sync.md`, `docs/agent-api.md` and 
 - `bun run check`: 0 errors, 8 pre-existing warnings in 4 files.
 - `bun run build`: passed with adapter-node.
 - Browser fixture: selected/folder Send to, confirmation, states/retry/remove, managed locks and empty selection. Local screenshots: ignored `output/playwright/portfolio-*.png`; no real persistence claim. Optional phone extension attempts encountered the fixture's automatic review navigation and connection-scope mismatch; phone acceptance is inconclusive and is not claimed.
+- Subsequent bounded phone acceptance against integrated `e18b86b` passed at 390x844: Back to folder, exact folder and selected version, cancel with zero POSTs, then explicit consent sent only version-a to the existing connection. The dialog fit the viewport and consent/confirm remained reachable by scrolling. Artifacts are in the delivery worktree's ignored `output/playwright/phone-send-selection.png` and `phone-send-confirmed.png`. Browser closed; mocked transport only.
 - Svelte autofixer checked all touched components. Existing workspace initial-prop/effect guidance remains; new components/fixture have no issues.
 - `git diff --check`: passed. `graft build`: 276 files refreshed. Graft does not index Svelte component symbols; component references were checked directly after the unavailable-symbol result.
 
