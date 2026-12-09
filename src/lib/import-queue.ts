@@ -1,6 +1,6 @@
 import type { LocalAsset } from './review';
 
-export type ImportTarget = { projectId: string; folderId?: string; assetId?: string; dateKey: string; assetClass: 'VID' | 'IMG' | 'CTX' | 'STB' };
+export type ImportTarget = { projectId: string; folderId?: string; assetId?: string; confirmedAssetCode?: string; dateKey: string; assetClass: 'VID' | 'IMG' | 'CTX' | 'STB' };
 export type ImportRequest = { file: File; target: ImportTarget; destinationLabel: string };
 export type ImportJob = ImportRequest & { id: string; updatedAt: number; status: 'queued' | 'preparing' | 'ready' | 'failed' | 'cancelled'; error?: string; stage?: string; progress?: number; canCancel?: boolean };
 type ImportPort = {
@@ -27,7 +27,7 @@ export function createImportQueue(port: ImportPort) {
   function pump() {
     if (disposed) return;
     while (attempts.size < concurrency) {
-      const job = jobs.find(item => item.status === 'queued' && !attempts.has(item.id));
+      const job = jobs.find((item, index) => item.status === 'queued' && !attempts.has(item.id) && (!item.target.assetId || !jobs.slice(0, index).some(previous => previous.target.assetId === item.target.assetId && previous.target.projectId === item.target.projectId && (attempts.has(previous.id) || !['ready', 'cancelled'].includes(previous.status)))));
       if (!job) break;
       const controller = new AbortController();
       attempts.set(job.id, controller);

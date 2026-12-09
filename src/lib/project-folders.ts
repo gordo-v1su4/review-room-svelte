@@ -1,5 +1,5 @@
 /** `locked`: owned by Creative Studio Pro, structure read-only here. `externalUrl`: a locked folder's page in that app. `connected`: a Trailer Feed source folder. */
-export type ProjectFolder = Readonly<{ id: string; projectId: string; title: string; order: number; parentFolderId?: string; coverAssetId?: string; coverImageUrl?: string; locked?: boolean; externalUrl?: string; connected?: boolean }>;
+export type ProjectFolder = Readonly<{ id: string; projectId: string; title: string; order: number; parentFolderId?: string; showId?: string; coverAssetId?: string; coverImageUrl?: string; locked?: boolean; externalUrl?: string; connected?: boolean }>;
 export function folderAncestors(folders: readonly ProjectFolder[], folderId?: string | null): ProjectFolder[] {
   const result: ProjectFolder[] = [];
   const seen = new Set<string>();
@@ -61,7 +61,7 @@ export function folderCoverUrl(folder: ProjectFolder, assets: readonly CoverAsse
   return image?.url ?? newest.find(asset => asset.poster)?.poster;
 }
 export type FolderAction =
-  | { type: 'create'; id: string; projectId: string; title: string; parentFolderId?: string }
+  | { type: 'create'; id: string; projectId: string; title: string; parentFolderId?: string; showId?: string }
   | { type: 'reparent'; folderId: string; parentFolderId?: string }
   | { type: 'rename'; folderId: string; title: string }
   | { type: 'move'; assetIds: readonly string[]; projectId: string; folderId?: string }
@@ -99,7 +99,7 @@ export function transitionFolderState(state: FolderState, action: FolderAction, 
     const title = titleOf(action.title);
     if (duplicateSibling(title, action.parentFolderId)) throw new Error('A folder with that name already exists');
     const order = state.folders.filter(folder => folder.projectId === projectId).reduce((max, folder) => Math.max(max, folder.order), 0) + 1;
-    return { ...state, folders: [...state.folders, { id: action.id, projectId, title, order, ...(action.parentFolderId ? { parentFolderId: action.parentFolderId } : {}) }] };
+    return { ...state, folders: [...state.folders, { id: action.id, projectId, title, order, ...(action.showId ? { showId: action.showId } : {}), ...(action.parentFolderId ? { parentFolderId: action.parentFolderId } : {}) }] };
   }
   if (action.type === 'reparent') {
     if (duplicateSibling(folder!.title, action.parentFolderId)) throw new Error('A folder with that name already exists');

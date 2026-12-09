@@ -14,10 +14,16 @@ export const load: PageServerLoad = async ({ cookies, setHeaders, url }) => {
 };
 
 export const actions: Actions = {
+  designateLocation: async ({ cookies, request }) => {
+    requireOwner(cookies); const form = await request.formData();
+    await db().mutation(personal.designateLocation, { projectId: value(form, 'projectId') as Id<'projects'>,
+      ...(value(form, 'folderId') ? { folderId: value(form, 'folderId') as Id<'projectFolders'> } : {}),
+      ...(value(form, 'showId') ? { showId: value(form, 'showId') as Id<'shows'> } : {}) }); done();
+  },
   logout: async ({ cookies }) => { endOwnerSession(cookies); redirect(303, '/studio/sign-in'); },
   createProject: async ({ cookies, request }) => {
     requireOwner(cookies); const form = await request.formData();
-    await db().mutation(personal.createProject, { title: value(form, 'title'), description: value(form, 'description') }); done();
+    await db().mutation(personal.createProject, { title: value(form, 'title'), description: value(form, 'description'), isShow: value(form, 'isShow') === 'true', ...(value(form, 'showId') ? { showId: value(form, 'showId') as Id<'shows'> } : {}) }); done();
   },
   updateProject: async ({ cookies, request }) => {
     requireOwner(cookies); const form = await request.formData();
@@ -29,7 +35,8 @@ export const actions: Actions = {
   createFolder: async ({ cookies, request }) => {
     requireOwner(cookies); const form = await request.formData();
     await db().mutation(personal.createFolder, { projectId: value(form, 'projectId') as Id<'projects'>,
-      title: value(form, 'title'), parentFolderId: value(form, 'parentFolderId') ? value(form, 'parentFolderId') as Id<'projectFolders'> : undefined }); done();
+      title: value(form, 'title'), parentFolderId: value(form, 'parentFolderId') ? value(form, 'parentFolderId') as Id<'projectFolders'> : undefined,
+      isShow: value(form, 'isShow') === 'true', ...(value(form, 'showId') ? { showId: value(form, 'showId') as Id<'shows'> } : {}) }); done();
   },
   renameFolder: async ({ cookies, request }) => {
     requireOwner(cookies); const form = await request.formData();

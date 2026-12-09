@@ -1,4 +1,4 @@
-export type ProjectIdentity = Readonly<{ id: string; name: string; clientName?: string; description?: string; brandColor?: string; bannerUrl?: string; archived?: boolean }>;
+export type ProjectIdentity = Readonly<{ id: string; name: string; showId?: string; clientName?: string; description?: string; brandColor?: string; bannerUrl?: string; archived?: boolean }>;
 export type ProjectIdentityDraft = { name: string; clientName: string; description: string; brandColor: string; banner?: File | null };
 type IdentityPatch = Omit<ProjectIdentityDraft, 'banner'> & { bannerUrl?: string | null };
 type IdentityAccess = Readonly<{ isAdmin: boolean; editableProjectIds: readonly string[] }>;

@@ -42,7 +42,7 @@
 {#if phoneViewport.current}
 <div class="phone-asset-rows" aria-label="Media review rows">
   {#each assets as asset (asset.id)}
-    <details class="phone-asset-row" class:active-row={activeId === asset.id}>
+    <details data-upload-asset-id={asset.id} class="phone-asset-row" class:active-row={activeId === asset.id}>
       <summary><span class="phone-asset-name">{asset.name}</span><span class="version-tag">{formatVersion(asset.versionNumber ?? 1)}</span></summary>
       <div class="phone-asset-fields">
         <button type="button" class="asset-title" data-asset-id={asset.id} onclick={event => onSelect(asset.id, event)}>{#if asset.type === 'video'}<Film size={15}/>{:else}<Image size={15}/>{/if}Open review</button>
@@ -63,7 +63,7 @@
     <thead><tr><th scope="col"><span class="visually-hidden">Selection</span></th><th scope="col">Asset</th><th scope="col">Status</th><th scope="col">Rating</th><th scope="col">Shortlist</th><th scope="col">Notes</th></tr></thead>
     <tbody>
       {#each assets as asset (asset.id)}
-        <tr class:active-row={activeId === asset.id} class:misfiled-row={asset.misfiled}>
+        <tr data-upload-asset-id={asset.id} class:active-row={activeId === asset.id} class:misfiled-row={asset.misfiled}>
           <td><input type="checkbox" aria-label={`Select ${asset.name}`} checked={checkedIds.includes(asset.id)} onclick={event => onCheck(asset.id, event, true)}/></td>
           <th scope="row">
             <button type="button" class="asset-title" data-asset-id={asset.id} draggable={!!onDragStart && asset.status !== 'archived'} ondragstart={event => onDragStart?.(event, asset.id)} ondragend={onDragEnd} aria-current={activeId === asset.id ? 'true' : undefined} onclick={event => event.metaKey || event.ctrlKey || event.shiftKey ? onCheck(asset.id, event) : onSelect(asset.id, event)} title={asset.name}>

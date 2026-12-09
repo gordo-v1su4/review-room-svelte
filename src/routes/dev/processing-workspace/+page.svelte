@@ -7,6 +7,7 @@
   const folderId = 'folder' as Id<'projectFolders'>;
   const ownerId = 'owner' as Id<'appUsers'>;
   const snapshot: NonNullable<PageData['snapshot']> = {
+    shows: [],
     projects: [{ _id: projectId, _creationTime: 1, title: 'Processing checks', slug: 'checks',
       downloadEnabledByDefault: false, createdBy: ownerId, createdAt: 1, updatedAt: 1 }],
     folders: [{ _id: folderId, _creationTime: 1, projectId, title: '20261002', order: 1,

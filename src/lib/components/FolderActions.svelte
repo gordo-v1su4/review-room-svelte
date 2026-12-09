@@ -1,10 +1,12 @@
 <script lang="ts">
   import PhoneSelect from './PhoneSelect.svelte';
+  import ShowDesignation from './ShowDesignation.svelte';
   import { Dialog, DropdownMenu } from 'bits-ui';
   import { ArrowUpRight, Copy, FolderInput, FolderPlus, Image, Lock, MoreHorizontal, Pencil, Trash2, X } from 'lucide-svelte';
   import { folderLink } from '../../../convex/lib/folderLock';
 
-  let { folders, folderLabels, onMoveFolder, onCopy, activeFolderId, canManage = false, selectedCount = 0, coverUrl, hasCustomCover = false, persistent = false, onCreate, onRename, onRemove, onMove, onCover }: {
+  let { folders, folderLabels, shows = [], onMoveFolder, onCopy, activeFolderId, canManage = false, selectedCount = 0, coverUrl, hasCustomCover = false, persistent = false, onCreate, onRename, onRemove, onMove, onCover }: {
+    shows?: readonly { id: string; title: string; abbreviation: string }[];
     folders: readonly { id: string; title: string; parentFolderId?: string; locked?: boolean; externalUrl?: string }[];
     folderLabels?: readonly { id: string; title: string }[];
     onMoveFolder?: (folderId: string, parentFolderId: string | null) => void | Promise<void>;
@@ -16,7 +18,7 @@
     selectedCount?: number;
     coverUrl?: string;
     hasCustomCover?: boolean;
-    onCreate: (title: string) => void | Promise<void>;
+    onCreate: (title: string, designation?: string) => void | Promise<void>;
     onRename: (folderId: string, title: string) => void | Promise<void>;
     onRemove: (folderId: string, disposition: 'move_to_root' | 'archive_assets') => void | Promise<void>;
     onMove: (folderId: string | null) => void | Promise<void>;
@@ -29,6 +31,7 @@
   let folderId = $state<string | null>(null);
   let folderTitle = $state('');
   let name = $state('');
+  let designation = $state('');
   let destination = $state('');
   let disposition = $state<'move_to_root' | 'archive_assets'>('move_to_root');
   let error = $state('');
@@ -67,6 +70,7 @@
     folderId = activeFolder?.id ?? null;
     folderTitle = activeFolder?.title ?? '';
     name = next === 'rename' ? folderTitle : '';
+    designation = '';
     destination = next === 'move-folder' ? activeFolder?.parentFolderId ?? '' : ''; disposition = 'move_to_root'; error = ''; menuOpen = false; open = true;
   }
   async function updateCover(file: File | null) {
@@ -101,7 +105,7 @@
       if (operation === 'create' || operation === 'rename') {
         const value = name.trim();
         if (!value) { error = 'Enter a folder name.'; return; }
-        if (operation === 'create') await onCreate(value);
+        if (operation === 'create') await onCreate(value, designation);
         else if (folderId) await onRename(folderId, value);
         else throw new Error('This folder is no longer available.');
       } else if (operation === 'remove') {
@@ -162,6 +166,7 @@
         <form onsubmit={submit} aria-busy={submitBusy}>
         {#if operation === 'create' || operation === 'rename'}
           <label class="folder-field">Folder name<input aria-label="Folder name" bind:value={name} placeholder="Folder name" maxlength="100" required/></label>
+          {#if operation === 'create'}<ShowDesignation bind:value={designation} {shows}/>{/if}
         {:else if operation === 'move' || operation === 'move-folder'}
           <label class="folder-field">Destination<PhoneSelect label="Folder destination" bind:value={destination} items={[{value:"",label:"Project root"},...destinations.map(folder => ({value:folder.id,label:folder.title}))]}/></label>
         {:else}

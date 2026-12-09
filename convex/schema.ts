@@ -62,6 +62,10 @@ const annotationStroke = v.object({
 });
 
 const applicationTables = {
+  shows: defineTable({
+    title: v.string(), nameKey: v.string(), abbreviation: v.string(),
+    createdBy: v.id('appUsers'), createdAt: v.number(),
+  }).index('by_creator', ['createdBy']),
   appUsers: defineTable({
     authUserId: v.id("users"),
     name: v.string(),
@@ -70,6 +74,7 @@ const applicationTables = {
   }).index("by_auth_user", ["authUserId"]),
 
   projects: defineTable({
+    showId: v.optional(v.id('shows')),
     title: v.string(),
     slug: v.string(),
     clientName: v.optional(v.string()),
@@ -112,6 +117,7 @@ const applicationTables = {
     .index("by_project_pattern", ["projectId", "pattern"]),
 
   projectFolders: defineTable({
+    showId: v.optional(v.id('shows')),
     projectId: v.id("projects"),
     parentFolderId: v.optional(v.id("projectFolders")),
     title: v.string(),

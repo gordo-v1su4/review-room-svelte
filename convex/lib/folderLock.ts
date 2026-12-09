@@ -8,7 +8,7 @@ const ownerLabels: Record<FolderOwnerApp, string> = { 'creative-studio-pro': 'Cr
 /** Who is changing folder structure: a signed-in person (no credential) or an automation credential. */
 export type FolderActor = Readonly<{ credentialId?: Id<'automationCredentials'> }>;
 type LockFields = Pick<Doc<'projectFolders'>, 'title' | 'ownerApp' | 'ownerCredentialId'>;
-export type FolderChange = 'renamed' | 'moved' | 'deleted' | 'given new subfolders' | 'given a link';
+export type FolderChange = 'renamed' | 'moved' | 'deleted' | 'given new subfolders' | 'given a link' | 'designated as a show';
 
 export function isFolderOwnerApp(value: unknown): value is FolderOwnerApp {
   return typeof value === 'string' && (folderOwnerApps as readonly string[]).includes(value);

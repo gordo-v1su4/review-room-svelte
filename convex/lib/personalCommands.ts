@@ -5,6 +5,7 @@ import { ensureVersionRatings } from './versionRatings';
 import { reserveAssetNumber } from './assetNumber';
 import { validateFolderParent, folderNameKey } from './folderTree';
 import { parseProductionCode } from './shotCode';
+import { designateShow, occupiedShowCodes, showForLocation, type ShowDesignation } from './showIdentity';
 import { shotForDroppedFile } from './misfiled';
 import { isLockedFolder } from './folderLock';
 import { assertFolderChangeable, assertSubtreeChangeable, requireFolderLink, type FolderActor, type FolderOwnerApp } from './folderLock';
@@ -20,9 +21,19 @@ function requireUploadFamily(asset: Doc<'videos'>, mimeType: string) {
   if (isVideo !== mimeType.startsWith('video/')) throw new Error('Upload class does not match the existing asset');
 }
 
-export async function createPersonalProject(ctx: MutationCtx, ownerId: Id<'appUsers'>, input: { title: string; description?: string }) {
+async function requireVersionTarget(ctx: MutationCtx, asset: Doc<'videos'> | null, projectId: Id<'projects'>, mimeType: string) {
+  if (!asset || asset.projectId !== projectId || ['archived', 'omitted'].includes(asset.status)) throw new Error('Version target unavailable');
+  requireUploadFamily(asset, mimeType);
+  const versions = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', asset._id)).collect();
+  // An ordered batch may have a newer take processing while an earlier take is already ready.
+  if (!asset.currentVersionId || !versions.some(version => version.processingState === 'ready')) throw new Error('Version target is not ready');
+}
+
+export async function createPersonalProject(ctx: MutationCtx, ownerId: Id<'appUsers'>, input: { title: string; description?: string } & ShowDesignation) {
   const now = Date.now();
+  const showId = await designateShow(ctx, ownerId, title(input.title, 'Project'), input);
   return await ctx.db.insert('projects', {
+    ...(showId ? { showId } : {}),
     title: title(input.title, 'Project'), slug: `personal-${randomSecret().slice(0, 16)}`,
     description: input.description?.trim().slice(0, 2000),
     downloadEnabledByDefault: false, visibility: 'private', nextAssetNumber: 1,
@@ -48,7 +59,7 @@ export async function updatePersonalProject(ctx: MutationCtx, ownerId: Id<'appUs
 }
 
 export async function createPersonalFolder(ctx: MutationCtx, ownerId: Id<'appUsers'>, projectId: Id<'projects'>, name: string, parentFolderId?: Id<'projectFolders'>,
-  options: { actor?: FolderActor; ownerApp?: FolderOwnerApp; externalUrl?: string } = {}) {
+  options: { actor?: FolderActor; ownerApp?: FolderOwnerApp; externalUrl?: string } & ShowDesignation = {}) {
   const actor = options.actor ?? {};
   const project = await ctx.db.get(projectId);
   if (!project || project.createdBy !== ownerId || project.archived) throw new Error('Project unavailable');
@@ -62,7 +73,9 @@ export async function createPersonalFolder(ctx: MutationCtx, ownerId: Id<'appUse
   if (parent) assertFolderChangeable(parent, actor, 'given new subfolders');
   if (folders.some(folder => folder.parentFolderId === parentFolderId && folderNameKey(folder.title) === folderNameKey(normalized))) throw new Error('Folder already exists');
   const now = Date.now();
+  const showId = await designateShow(ctx, ownerId, normalized, options);
   return await ctx.db.insert('projectFolders', {
+    ...(showId ? { showId } : {}),
     projectId, parentFolderId, title: normalized, order: Math.max(0, ...folders.filter(folder => folder.parentFolderId === parentFolderId).map(folder => folder.order)) + 1,
     ...(options.ownerApp ? { ownerApp: options.ownerApp, ownerCredentialId: actor.credentialId, ...(externalUrl ? { externalUrl } : {}) } : {}),
     createdBy: ownerId, createdAt: now, updatedAt: now,
@@ -120,7 +133,7 @@ export async function requireFreeAssetCode(ctx: MutationCtx, projectId: Id<'proj
 }
 
 export async function beginPersonalUpload(ctx: MutationCtx, ownerId: Id<'appUsers'>, input: {
-  projectId: Id<'projects'>; folderId?: Id<'projectFolders'>; assetId?: Id<'videos'>; assetCode?: string;
+  projectId: Id<'projects'>; folderId?: Id<'projectFolders'>; assetId?: Id<'videos'>; assetCode?: string; confirmedAssetCode?: string;
   originalFilename: string; mimeType: string; sizeBytes: number;
   sha256?: string;
   automationCredentialId?: Id<'automationCredentials'>;
@@ -133,15 +146,22 @@ export async function beginPersonalUpload(ctx: MutationCtx, ownerId: Id<'appUser
   if (input.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(input.sha256)) throw new Error('Invalid upload checksum');
   if (input.assetId) {
     const asset = await ctx.db.get(input.assetId);
-    if (!asset || asset.projectId !== project._id || asset.status !== 'approved') throw new Error('Approved asset unavailable');
-    requireUploadFamily(asset, input.mimeType);
+    await requireVersionTarget(ctx, asset, project._id, input.mimeType);
   }
   const folder = input.folderId ? await ctx.db.get(input.folderId) : null;
   if (input.folderId && (!folder || folder.projectId !== project._id)) throw new Error('Folder unavailable');
   if (input.assetCode !== undefined && input.assetId) throw new Error('Asset code applies only to new assets');
   // Upload by code: an existing shot in this folder takes the upload as its next version; otherwise a new asset gets the code.
   let assetId = input.assetId, assetCode: string | undefined, takeOfCode = false;
-  if (input.assetCode !== undefined) {
+  if (input.confirmedAssetCode !== undefined) {
+    if (assetId || input.assetCode !== undefined) throw new Error('Choose either a new asset or an existing version target');
+    const code = requireProductionCode(input.confirmedAssetCode);
+    const parsed = parseProductionCode(code)!;
+    const show = await showForLocation(ctx, project._id, input.folderId);
+    if (!show || show.createdBy !== ownerId || parsed.kind !== 'deliverable' || parsed.show !== show.abbreviation) throw new Error('Choose a deliverable name belonging to this show');
+    if ((await occupiedShowCodes(ctx, ownerId)).has(code)) throw new Error('Name already reserved; review a fresh name before uploading');
+    assetCode = code;
+  } else if (input.assetCode !== undefined) {
     const code = requireProductionCode(input.assetCode);
     const existing = await findAssetByCode(ctx, project._id, code);
     if (existing && (existing.folderId ?? null) !== (input.folderId ?? null)) throw new Error('Asset code already exists in another folder of this project');
@@ -151,6 +171,7 @@ export async function beginPersonalUpload(ctx: MutationCtx, ownerId: Id<'appUser
     const shot = await shotForDroppedFile(ctx, project._id, folder, input.originalFilename);
     if (shot && shot.mimeType.startsWith('video/') === input.mimeType.startsWith('video/')) { assetId = shot._id; takeOfCode = true; }
   }
+  if (!assetId && !assetCode && !input.automationCredentialId && input.mimeType.startsWith('video/') && (!folder || !isLockedFolder(folder)) && await showForLocation(ctx, project._id, input.folderId)) throw new Error('Confirm a production name before uploading this Show deliverable');
   const extensions: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
   const extension = input.originalFilename.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]?.toLowerCase() ?? extensions[input.mimeType] ?? 'bin';
   const objectKey = `assets/${project._id}/${input.mimeType.startsWith('image/') ? 'images' : 'videos'}/${randomSecret()}/original.${extension}`;
@@ -201,7 +222,8 @@ export async function finalizePersonalUpload(ctx: MutationCtx, ownerId: Id<'appU
   let version = 1;
   if (assetId) {
     const existing = await ctx.db.get(assetId);
-    if (!existing || existing.projectId !== project._id || (!session.takeOfCode && existing.status !== 'approved')) throw new Error('Approved asset unavailable');
+    if (!existing || existing.projectId !== project._id) throw new Error('Version target unavailable');
+    if (!session.takeOfCode) await requireVersionTarget(ctx, existing, project._id, session.mimeType);
     requireUploadFamily(existing, session.mimeType);
     await ensureVersionRatings(ctx, existing);
     const versions = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', assetId!)).collect();

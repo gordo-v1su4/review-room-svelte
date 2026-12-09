@@ -64,6 +64,7 @@
   asset('trl01-copy', 'trailer-cuts', 'BLR_S1_TRL01', 1, { copiedFromAssetId: 'trl01' as Id<'videos'>, copiedFromVersionId: 'trl01-v2' as Id<'assetVersions'> });
 
   const snapshot: NonNullable<PageData['snapshot']> = {
+    shows: [],
     projects: [{ _id: projectId, _creationTime: 1, title: 'Blood Rush', slug: 'blood-rush', clientName: 'Series · Creative Studio Pro',
       downloadEnabledByDefault: false, createdBy: ownerId, createdAt: 1, updatedAt: 1 }],
     folders, connectedFolderIds: ['trailer-cuts' as Id<'projectFolders'>],
