@@ -1,0 +1,32 @@
+{
+  "tracker": "GitHub Issues",
+  "project": "gordo-v1su4/review-room-svelte#40",
+  "mode": "parallel",
+  "maxActive": 3,
+  "parallelReason": "Owner explicitly requested parallel implementation. Naming and version feedback use isolated source worktrees; destination compatibility uses its own repository/worktree. Coordinator alone integrates shared files.",
+  "order": [
+    "6887946037",
+    "6887946198",
+    "6887946570",
+    "6887946381"
+  ],
+  "authorization": "User: 'And let's run these in parallel as much as we can'; explicit async approval of numbering/batch defaults, current-only migration and all three TDD seams.",
+  "readinessMessage": "Three issues starting in isolated checkouts: RR#41 naming, RR#42 ratings, TF#9 compatibility. RR#43 delivery follows native blockers RR#42 and TF#9. Source/target checks and eventual authorized deployment are separate.",
+  "contextByIssue": {
+    "6887946037": "/root/implement_naming",
+    "6887946198": "/root/implement_ratings",
+    "6887946570": "/root/implement_target"
+  },
+  "scopes": {
+    "6887946037": "Add show identity, confirmed Trailer/Episode names and drop-on-card versions",
+    "6887946198": "Store and edit independent ratings for each asset version",
+    "6887946570": "Consume version ratings and preserve take numbers in the existing portfolio player"
+  },
+  "workspaces": {
+    "6887946037": "C:\\Users\\Gordo\\.codex\\worktrees\\rr-show-naming\\review-room-svelte",
+    "6887946198": "C:\\Users\\Gordo\\.codex\\worktrees\\rr-version-ratings\\review-room-svelte",
+    "6887946570": "C:\\Users\\Gordo\\.codex\\worktrees\\tf-portfolio-compat\\trailer-feed"
+  },
+  "coupledWork": [],
+  "completion": {}
+}
