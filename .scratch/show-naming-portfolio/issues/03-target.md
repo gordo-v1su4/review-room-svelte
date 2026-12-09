@@ -1,12 +1,13 @@
 # Consume version ratings and preserve take numbers in the existing portfolio player
 
-Status: In review
+Status: Done
+Evidence: [Production acceptance](../production-release.md) and final native GitHub read-back in tracker-snapshot.json.
 Tracker: https://github.com/gordo-v1su4/trailer-feed/issues/9
 Umbrella: https://github.com/gordo-v1su4/review-room-svelte/issues/40
 Owner: /root/implement_target
 Checkout: C:\Users\Gordo\.codex\worktrees\tf-portfolio-compat\trailer-feed
 
-Read the live GitHub issue before implementation and before closure. GitHub owns current criteria/state; the adjacent spec and contract own the bounded local handoff. All owner test-seam/default/migration confirmations are recorded in spec.md. Acceptance evidence belongs under the exact remote checklist wording. No criterion is complete yet.
+Read the live GitHub issue before implementation and before closure. GitHub owns current criteria/state; the adjacent spec and contract own the bounded local handoff. All owner test-seam/default/migration confirmations are recorded in spec.md. Acceptance evidence belongs under the exact remote checklist wording. All acceptance criteria are verified; the production receipt and tracker read-back supersede the initial handoff state.
 
 ## Dependencies
 
