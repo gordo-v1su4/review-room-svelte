@@ -8,6 +8,8 @@ import { issueGrant, confirmGrantAgain } from './publicationGrants';
 import { randomSecret } from './lib/reviewAccess';
 import { isLockedFolder } from './lib/folderLock';
 import { internal } from './_generated/api';
+import { versionFeedback } from './lib/versionRatings';
+import { refreshPublishedVersion } from './lib/portfolioUpdates';
 
 async function ownedProject(ctx: MutationCtx | QueryCtx, projectId: Id<'projects'>) {
   const profile = await owner(ctx);
@@ -105,7 +107,7 @@ export const workspace = internalQuery({
         options.push({ versionId: version._id, assetId: asset._id, assetCode: asset.assetCode ?? asset.title, title: asset.title, version: version.version,
           isCurrent: version._id === asset.currentVersionId, expectedMetadataUpdatedAt: version.metadataUpdatedAt ?? null,
           sourceCreatedAt: metadata?.sourceCreatedAt ?? version.createdAt, model: metadata?.model ?? '', sourceLabel: metadata?.sourceLabel ?? '',
-          promptPreview: (metadata?.prompt ?? '').slice(0, 140), images, ready: version.processingState === 'ready' && images.every(image => image.ready) });
+          promptPreview: (metadata?.prompt ?? '').slice(0, 140), images, excluded: !!version.excluded, ready: !version.excluded && version.processingState === 'ready' && images.every(image => image.ready) });
       }
     }
     options.sort((a, b) => a.sourceCreatedAt - b.sourceCreatedAt || a.versionId.localeCompare(b.versionId));
@@ -122,17 +124,19 @@ export const snapshot = internalQuery({
     const jobs = await ctx.db.query('syncOutbox').withIndex('by_project', q => q.eq('projectId', args.projectId)).collect();
     const removals = await ctx.db.query('destinationRemovals').withIndex('by_project', q => q.eq('projectId', args.projectId)).collect();
     const latestGenerations = new Map<string, number>();
+    const excluded = new Set<string>();
     for (const job of jobs) {
+      if ((await ctx.db.get(job.versionId))?.excluded) excluded.add(job.versionId);
       const key = `${job.connectionId}/${job.versionId}`;
       latestGenerations.set(key, Math.max(latestGenerations.get(key) ?? 0, job.consentGeneration));
     }
     return { connections, removals:removals.map(job => ({versionId:job.sourceVersionId,state:job.state,attempts:job.attempts,lastError:job.lastError})), batches: batches.map(({ reservationJson: _reservation, reactivationJson: _reactivation, requestFingerprint: _fingerprint, attemptToken: _token, leaseUntil: _lease, ...batch }) => batch), items: jobs.map(job => {
       const payload = JSON.parse(job.payloadJson);
       return { id: job._id, batchId: job.batchId, connectionId: job.connectionId, versionId: job.versionId,
-        state: job.state, consentGeneration: job.consentGeneration, attempts: job.attempts, lastError: job.lastError,
+        state: job.state, targetState: job.targetState, excluded: excluded.has(job.versionId), consentGeneration: job.consentGeneration, attempts: job.attempts, lastError: job.lastError,
         model: payload.metadata.model, prompt: payload.metadata.prompt, sourceLabel: payload.metadata.sourceLabel,
         targetArtifactId: job.targetArtifactId, targetVersionNumber: job.targetVersionNumber,
-        canSyncAgain: job.state === 'disconnected' && job.targetState === 'target_suppressed' && latestGenerations.get(`${job.connectionId}/${job.versionId}`) === job.consentGeneration };
+        canSyncAgain: !excluded.has(job.versionId) && job.state === 'disconnected' && job.targetState === 'target_suppressed' && latestGenerations.get(`${job.connectionId}/${job.versionId}`) === job.consentGeneration };
     }) };
   },
 });
@@ -191,6 +195,7 @@ async function confirmSelection(ctx: MutationCtx, args: { connectionId: string; 
       const id = ctx.db.normalizeId('assetVersions', item.versionId);
       const version = id && await ctx.db.get(id);
       const asset = version && await ctx.db.get(version.assetId);
+      if (version?.excluded) throw new ConvexError({ code: 'GRANT_VERSION_EXCLUDED' });
       if (!version || !asset || asset.projectId !== connection.projectId || (connection.folderId && asset.folderId !== connection.folderId) || !version.mimeType.startsWith('video/')) throw new ConvexError({ code: 'SYNC_VERSION_UNAVAILABLE' });
       if ((version.metadataUpdatedAt ?? null) !== item.expectedMetadataUpdatedAt) throw new ConvexError({ code: 'SYNC_SELECTION_CHANGED' });
       const history = await ctx.db.query('syncOutbox').withIndex('by_source_version', q => q.eq('connectionId', connection._id).eq('versionId', version._id)).collect();
@@ -220,6 +225,7 @@ async function confirmSelection(ctx: MutationCtx, args: { connectionId: string; 
       if (reactivated?.targetState === 'target_suppressed') reactivations.push({ ...identity, intent: 'sync-again', expected_generation: reactivated.targetConsentGeneration, run_id: connection.targetRunId, batch_id: randomSecret() });
       else if (connection.replacesConnectionId) reactivations.push({ intent: 'reserve-fresh', run_id: connection.targetRunId, batch_id: randomSecret(), versions: [identity] });
       const payloadJson = JSON.stringify({ ...identity, run_id: connection.targetRunId, batch_id: args.confirmationId,
+        ...versionFeedback(asset, version),
         source_asset_code: asset.assetCode ?? asset.title,
         media_url: media(version._id), ...(version.posterKey ? { poster_url: media(version._id, 'poster') } : {}), metadata,
         ...(version._id === asset.currentVersionId ? { is_current: true } : {}),
@@ -302,6 +308,7 @@ async function stillAuthorized(ctx: MutationCtx, job: { connectionId: Id<'destin
   const project = await ctx.db.get(job.projectId);
   const asset = await ctx.db.get(job.assetId);
   const version = await ctx.db.get(job.versionId);
+  if (version?.excluded) return false;
   const grant = await ctx.db.query('publicationGrants').withIndex('by_destination_version', q => q.eq('destinationKey', 'trailer-feed').eq('versionId', job.versionId)).unique();
   if (!(connection && !connection.replacedByConnectionId && project && !project.archived && project.createdBy === connection.createdBy && asset && asset.projectId === project._id && asset.status !== 'archived' && version && version.assetId === asset._id && version.processingState === 'ready' && grant && grant.projectId === project._id && grant.assetId === asset._id && grant.createdBy === connection.createdBy && grant.consentGeneration === job.consentGeneration && grant.revokedAt === undefined && (grant.expiresAt === undefined || grant.expiresAt > Date.now()))) return false;
   for (const id of grant.referenceVersionIds) {
@@ -363,6 +370,11 @@ export const finishItem = internalMutation({
     await ctx.db.patch(job._id, { state, attemptToken: undefined, leaseUntil: undefined,
       targetArtifactId: args.targetArtifactId, targetVersionNumber: args.targetVersionNumber,
       lastError: !authorized ? 'Source consent changed during delivery' : args.error, updatedAt: Date.now() });
+    if (state === 'synced') {
+      const version = await ctx.db.get(job.versionId);
+      const initial = JSON.parse(job.payloadJson);
+      if (version && (version.sourceRevision ?? 0) > (initial.source_revision ?? 0)) await refreshPublishedVersion(ctx, job.versionId);
+    }
     const jobs = await ctx.db.query('syncOutbox').withIndex('by_batch', q => q.eq('batchId', job.batchId)).collect();
     if (jobs.every(item => item.state === 'synced')) await ctx.db.patch(job.batchId, { state: 'complete', updatedAt: Date.now() });
   },

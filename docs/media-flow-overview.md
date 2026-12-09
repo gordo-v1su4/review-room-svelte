@@ -15,7 +15,7 @@ Download/open the HTML files in a browser to use them. GitHub's file viewer disp
 2. The upload path authorizes storage writes and verifies completion. Originals live in RustFS; finalization creates an asset/version or adds a new take to an existing asset.
 3. For the Trigger video-processing path, jobs verify the original and use FFmpeg to prepare thumbnails and scrub sprites. Completion updates the exact version and its job state in Convex. Still-image uploads do not require these video jobs.
 4. The workspace reads the catalog and requests authorized media delivery. People inspect images or videos, select takes, comment and make review decisions. Media bytes are not stored as catalog metadata.
-5. Explicit selected-version publishing creates controlled access and a durable sync operation for Trailer Feed. It does not move the source files. Refresh and unsync remain separate actions.
+5. Explicit selected-version publishing creates controlled access and a durable sync operation for Trailer Feed. It does not move the source files. Shared fields and ratings update automatically for active publications; new image references still need explicit consent. Remove withdraws publication without excluding the source; exclusion also withdraws unusable takes. Restore needs explicit Sync again.
 
 Creative Studio Pro can use scoped automation to manage owned shot folders, add take versions and set the current pick. That is an implemented integration surface; this overview does not claim that every downstream application is connected.
 

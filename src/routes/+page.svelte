@@ -7,8 +7,17 @@
     if (phoneViewport.current && new URLSearchParams(location.search).get('sharing') === '1') phoneToolsOpen = true;
   });
   import DestinationSyncDialog from '$lib/components/DestinationSyncDialog.svelte';
+  import { versionDelivery, type DeliverySnapshot, type VersionDelivery } from '$lib/portfolio-delivery';
   let destinationDialogOpen = $state(false);
-  function openDestinations() { navOpen = false; destinationDialogOpen = true; }
+  let destinationShortcut = $state<{ folderId: string | null; versionIds: string[]; action?: 'remove' | 'sync-again' } | null>(null);
+  function openDestinations() { destinationShortcut = null; navOpen = false; destinationDialogOpen = true; }
+  function sendTo(versionIds: string[], action?: 'remove' | 'sync-again', connectionId?: string) {
+    // Locked source folders retain their structural ownership. Root delivery uses exact originals.
+    const connection = deliverySnapshot?.connections.find(item => item._id === connectionId);
+    destinationShortcut = { folderId: connection ? connection.folderId ?? null : activeFolder?.locked || childFolders.length ? null : activeFolderId, versionIds, action };
+    navOpen = false; phoneToolsOpen = false; destinationDialogOpen = true;
+  }
+  function sendFolder() { sendTo(folderAssets.filter(asset => asset.type === 'video' && asset.versionId).map(asset => asset.versionId!)); }
   import BrandLogo from "$lib/components/BrandLogo.svelte";
   import Stage1Select from "$lib/components/Stage1Select.svelte";
   import ReviewPlaybackMenu from '$lib/components/ReviewPlaybackMenu.svelte';
@@ -54,6 +63,10 @@
   import { transitionCollectionState, collectionIsConfigured, queryCollectionAssets, type CollectionState, type CollectionAction } from '$lib/collections';
   import ImportQueue from '$lib/components/ImportQueue.svelte';
   import { createImportQueue, type ImportJob, type ImportTarget } from '$lib/import-queue';
+  import { createUploadIntake, type UploadAssetTarget, type UploadPreview } from '$lib/upload-intake';
+  import UploadConfirmation from '$lib/components/UploadConfirmation.svelte';
+  import ShowDesignation from '$lib/components/ShowDesignation.svelte';
+  import { allocateShowAbbreviation, proposeDeliverableCodes, wholeWorkContext } from '../../convex/lib/showNaming';
   import { prepareLocalImport } from '$lib/local-import';
   import ImportOptions from '$lib/components/ImportOptions.svelte';
   import FolderActions from '$lib/components/FolderActions.svelte';
@@ -111,6 +124,39 @@
   import { liveCursor, liveReader, observeChanges, planLiveRefresh, receivePick, type LiveAsset, type LiveChanges } from '$lib/live-refresh';
   let { data } = $props();
   const live = !!data.snapshot;
+  let deliverySnapshot = $state.raw<DeliverySnapshot | null>(null);
+  let deliveryMessage = $state('');
+  let deliveryRead = 0;
+  async function refreshDelivery(id: string) {
+    const read = ++deliveryRead;
+    try {
+      const response = await fetch(`/api/owner-sync?${new URLSearchParams({ projectId: id, statusOnly: '1' })}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const snapshot: DeliverySnapshot = await response.json();
+      if (read === deliveryRead && id === projectId) { deliverySnapshot = snapshot; deliveryMessage = ''; }
+    } catch { if (read === deliveryRead && id === projectId) deliveryMessage = 'Delivery status unavailable; open Destinations to check.'; }
+  }
+  $effect(() => {
+    const id = projectId;
+    deliverySnapshot = null;
+    if (!live || id === '__empty__') return;
+    untrack(() => void refreshDelivery(id));
+    const timer = setInterval(() => void refreshDelivery(id), 3000);
+    return () => { clearInterval(timer); deliveryRead++; };
+  });
+  function deliveryFor(asset: ReviewAsset) {
+    return versionDelivery(deliverySnapshot, asset.versionId ?? '', !!knownVersions.find(version => version.id === asset.versionId)?.excluded);
+  }
+  async function actOnDelivery(asset: ReviewAsset, state: VersionDelivery) {
+    if (state.action !== 'Retry' || !state.job) { if (asset.versionId) sendTo([asset.versionId], state.action === 'Remove' ? 'remove' : state.action === 'Sync again' ? 'sync-again' : undefined, state.job?.connectionId); return; }
+    const id = projectId;
+    try {
+      const response = await fetch('/api/owner-sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(state.refreshId ? { action: 'retry-refresh', refreshId: state.refreshId } : { action: 'retry', batchId: state.job.batchId }) });
+      if (!response.ok) throw new Error(`Server returned ${response.status}`);
+    } catch (cause) {
+      feedback = `Could not retry delivery (${cause instanceof Error ? cause.message : 'connection failed'}). Open Destinations to review the saved operation.`;
+    } finally { await refreshDelivery(id); }
+  }
   let media = $state<ReviewAsset[]>([]);
   let processing = $state.raw<ProcessingUpdate[]>([]);
   let importedMetadata = $state.raw<ImportedVersionMetadata[]>([]);
@@ -119,7 +165,7 @@
   // This owner role is for device-local review only, never live authorization.
   const localAccess: ReviewAccess = { kind: 'project', memberRole: 'owner' };
   let projects = $state<ProjectIdentity[]>(data.snapshot?.projects.length
-    ? data.snapshot.projects.map(item => ({ id: item._id, name: item.title, description: item.description, clientName: item.clientName, archived: item.archived }))
+    ? data.snapshot.projects.map(item => ({ id: item._id, name: item.title, showId: item.showId, description: item.description, clientName: item.clientName, archived: item.archived }))
     : [live ? { id: '__empty__', name: 'Create a project' } : { id: 'studio', name: 'Studio project' }]);
   let projectId = $state(projects.find(item => !item.archived)?.id ?? projects[0].id);
   const activeProjects = $derived(projects.filter(item => !item.archived));
@@ -151,8 +197,30 @@
   const importOrigins = new WeakMap<ImportTarget, number>();
   let navCollapsed = $state(false);
   let projectDialog = $state(false), projectName = $state('');
+  let projectDesignation = $state('');
+  let shows = $state<{ id: string; title: string; abbreviation: string }[]>(untrack(() => data.snapshot?.shows?.map(show => ({ id: show._id, title: show.title, abbreviation: show.abbreviation })) ?? []));
+  let showIdentityOpen = $state(false), showDesignation = $state('new'), showIdentityError = $state('');
+  async function designateLocation(event: SubmitEvent) {
+    event.preventDefault();
+    if (!showDesignation) return;
+    showIdentityError = '';
+    if (live) {
+      try { await ownerAction('designateLocation', { projectId, ...(activeFolderId ? { folderId: activeFolderId } : {}), ...(showDesignation !== 'new' ? { showId: showDesignation } : {}) }); }
+      catch (cause) { showIdentityError = `Show identity was not changed. ${cause instanceof Error ? cause.message.replace('designateLocation', 'the show identity') : 'Please retry.'}`; }
+      return;
+    }
+    const showId = localShow(activeFolder?.title ?? project.name, showDesignation);
+    if (activeFolderId) organization = { ...organization, folders: organization.folders.map(folder => folder.id === activeFolderId ? { ...folder, showId } : folder) };
+    else projects = projects.map(item => item.id === projectId ? { ...item, showId } : item);
+    showIdentityOpen = false;
+  }
+  let localVersions = $state.raw<Record<string, ReviewAsset[]>>({});
+  let uploadQuestion = $state<{ file: File; resolve: (kind: 'trailer' | 'episode' | null) => void } | null>(null);
+  let uploadPreview = $state<{ rows: UploadPreview[]; assets: readonly UploadAssetTarget[]; card: boolean; resolve: (rows: UploadPreview[] | null) => void } | null>(null);
+  let uploadDestination = $state('');
+  let intakeBusy = false;
   let identityDialogOpen = $state(false);
-  const allAssets = $derived(media.map(asset => ({ ...asset, ...session.assets[asset.id], ...organization.placements[asset.id], status: organization.placements[asset.id]?.archived ? 'archived' as VideoStatus : session.assets[asset.id].status, folderName: organization.folders.find(folder => folder.id === organization.placements[asset.id]?.folderId)?.title, commentsCount: session.assets[asset.id]?.comments.length ?? 0 })));
+  const allAssets = $derived(media.map(asset => ({ ...asset, ...session.assets[asset.id], ...organization.placements[asset.id], rating: knownVersions.find(version => version.id === asset.versionId && version.assetId === asset.id)?.rating ?? session.assets[asset.id]?.rating ?? 0, status: organization.placements[asset.id]?.archived ? 'archived' as VideoStatus : session.assets[asset.id].status, folderName: organization.folders.find(folder => folder.id === organization.placements[asset.id]?.folderId)?.title, commentsCount: session.assets[asset.id]?.comments.length ?? 0 })));
   const assets = $derived(projects.find(item => item.id === projectId)?.archived ? [] : allAssets.filter(asset => asset.projectId === projectId && (Boolean(asset.archived) === archived || (!archived && filters.statuses.includes('archived')))));
   const project = $derived(projects.find(item => item.id === projectId)!);
   const inbox = $derived(feedbackDigests(activeProjects, allAssets, { isAdmin: folderAccess.isAdmin, projectIds: folderAccess.editableProjectIds }));
@@ -164,6 +232,25 @@
   }));
   const activeId = $derived(session.activeAssetId);
   function review(action: ReviewAction) {
+    if (live && action.type === 'rate') {
+      const versionId = media.find(asset => asset.id === action.assetId)?.versionId;
+      const version = knownVersions.find(version => version.id === versionId && version.assetId === action.assetId);
+      if (!version || ratingSaves.has(version.id)) return;
+      // Capture identity and revision now, including each checked card in a multi-select action.
+      const body = { assetId: action.assetId, versionId: version.id, rating: action.rating, expectedSourceRevision: version.source_revision ?? 0 };
+      ratingSaves.add(version.id);
+      void fetch('/api/owner-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+        .then(async response => {
+          if (!response.ok) throw new Error(await response.text());
+          const saved = await response.json();
+          if (saved.versionId !== version.id) throw new Error('Rating response changed take');
+          knownVersions = knownVersions.map(item => item.id === saved.versionId && (item.source_revision ?? 0) <= saved.source_revision ? { ...item, rating: saved.rating, source_revision: saved.source_revision } : item);
+          liveReads.wrote();
+        })
+        .catch(cause => { feedback = `Rating was not saved: ${String(cause)}`; void refreshVersion(version.id); })
+        .finally(() => ratingSaves.delete(version.id));
+      return;
+    }
     if (live && action.type === 'toggle-comment-complete') {
       void fetch(`/api/owner-comment/${action.commentId}/complete`, { method: 'POST' })
         .then(async response => { if (!response.ok) throw new Error(await response.text()); session = transitionReviewSession(session, action, localAccess); })
@@ -173,7 +260,6 @@
     if (live && 'assetId' in action && action.assetId && ['status', 'rate', 'shortlist', 'mark-viewed'].includes(action.type)) {
       const body = { assetId: action.assetId,
         ...(action.type === 'status' ? { status: action.status } : {}),
-        ...(action.type === 'rate' ? { rating: action.rating } : {}),
         ...(action.type === 'shortlist' ? { shortlisted: action.shortlisted } : {}),
         ...(action.type === 'mark-viewed' ? { viewed: true } : {}) };
       void fetch('/api/owner-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -304,11 +390,12 @@
     }
     media = media.map(asset => asset.id === id ? { ...asset, ...fields } : asset);
   }
-  type VersionDetails = { id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean; sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null; originalFilename?: string | null };
+  type VersionDetails = { id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean; sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null; originalFilename?: string | null; rating?: number; source_revision?: number };
   function metadataForVersion(version: Pick<VersionDetails, 'id' | 'assetId' | 'metadata'>) {
     return displayVersionMetadata(version.metadata, importedMetadata, version.assetId, version.id, knownVersions);
   }
   let knownVersions = $state.raw<VersionDetails[]>([]);
+  const ratingSaves = new Set<string>();
   let selectedVersions = $state<Record<string, string>>({});
   const destinationSelection = $derived((checked.ids.length ? checked.ids : active ? [active.id] : []).map(id => selectedVersions[id] && selectedVersions[id] !== "__current__" ? selectedVersions[id] : allAssets.find(asset => asset.id === id)?.versionId).filter((id):id is string => !!id));
   const versionDrafts = new Map<string, { assetId: string; metadata: ReviewAsset['metadata']; metadataUpdatedAt: number | null }>();
@@ -363,6 +450,7 @@
   // Make current is applied in place (no reload); a newer server update replaces the override.
   let currentOverrides = $state<Record<string, string>>({});
   function currentVersionOf(assetId: string) {
+    if (!live) return localVersions[assetId]?.at(-1)?.versionId;
     return currentOverrides[assetId] ?? processing.find(item => item.assetId === assetId)?.versionId ?? savedPicks.get(assetId);
   }
   const versionOptions = $derived.by(() => {
@@ -376,8 +464,9 @@
     return byAsset;
   });
   const noVersions: { id: string; version: number; excluded: boolean }[] = [];
-  function versionsOf(assetId: string) { return versionOptions.get(assetId) ?? noVersions; }
+  function versionsOf(assetId: string) { return live ? versionOptions.get(assetId) ?? noVersions : (localVersions[assetId] ?? []).map(asset => ({ id: asset.versionId!, version: asset.versionNumber!, excluded: false })); }
   function chooseCardVersion(assetId: string, versionId: string) {
+    if (!live) { const version = localVersions[assetId]?.find(asset => asset.versionId === versionId); if (version) media = media.map(asset => asset.id === assetId ? version : asset); return; }
     if (activeId !== assetId) select(assetId);
     selectAssetVersion(assetId, versionId);
   }
@@ -458,7 +547,7 @@
       versionReads.get(versionId)?.abort(); versionReads.delete(versionId);
       versionDrafts.delete(versionId);
       liveReads.wrote();
-      knownVersions = knownVersions.map(item => item.id === versionId ? { ...item, metadata, metadataUpdatedAt: result.updatedAt } : item);
+      knownVersions = knownVersions.map(item => item.id === versionId ? { ...item, metadata, metadataUpdatedAt: result.updatedAt, source_revision: result.source_revision ?? item.source_revision } : item);
       media = media.map(item => item.id === id && item.versionId === versionId ? { ...item, metadataUpdatedAt: result.updatedAt } : item);
       metadataSaves[versionId] = { busy: false, message: 'Saved' };
     } catch (cause) {
@@ -498,7 +587,7 @@
     if (!response.ok) { feedback = `Could not retry processing (${response.status}).`; return; }
     processingObserver?.refresh();
   }
-  async function uploadOriginal(file: File, destination: { projectId: string; folderId: string | null; assetId?: string }, report: (stage: string, progress?: number) => void, signal: AbortSignal, attempt: LiveUploadAttempt) {
+  async function uploadOriginal(file: File, destination: { projectId: string; folderId: string | null; assetId?: string; confirmedAssetCode?: string }, report: (stage: string, progress?: number) => void, signal: AbortSignal, attempt: LiveUploadAttempt) {
     const isImage = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.type);
     if (!file.type.startsWith('video/') && !isImage) throw new Error('Choose a video or a JPEG, PNG, WebP or AVIF image.');
     feedback = `Preparing preview for ${file.name}…`;
@@ -521,7 +610,7 @@
     }
     if (!attempt.session) {
       const begin = await fetch('/api/uploads/begin', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...destination, name: file.name, type: file.type, size: file.size }) });
-      if (!begin.ok) throw new Error('Could not start this upload. Check the destination and file size before retrying.');
+      if (!begin.ok) { const detail = await begin.json().catch(() => null); throw new Error(detail?.error ?? 'Could not start this upload. Check the destination and file size before retrying.'); }
       attempt.session = await begin.json();
     }
     const session = attempt.session!;
@@ -556,7 +645,7 @@
   async function commitLiveImport(local: LocalAsset, target: ImportTarget, signal: AbortSignal, jobId: string) {
     const attempt = liveUploads.get(jobId) ?? {};
     liveUploads.set(jobId, attempt);
-    const result = await uploadOriginal(local.sourceFile, { projectId: target.projectId, folderId: target.folderId ?? null, assetId: target.assetId }, (stage, progress) => importQueue.update(jobId, { stage, progress, canCancel: stage !== 'Verifying upload' }), signal, attempt);
+    const result = await uploadOriginal(local.sourceFile, { projectId: target.projectId, folderId: target.folderId ?? null, assetId: target.assetId, confirmedAssetCode: target.confirmedAssetCode }, (stage, progress) => importQueue.update(jobId, { stage, progress, canCancel: stage !== 'Verifying upload' }), signal, attempt);
     liveReads.wrote();
     if (!result.asset) throw new Error('Upload is saved. Retry to refresh its receipt.');
     attempt.assetId = result.assetId;
@@ -582,7 +671,7 @@
     const asset = media.find(asset => asset.id === assetId && organization.placements[assetId]?.projectId === replacementProjectId);
     if (!asset) { feedback = 'This asset is no longer available. Refresh the project before replacing it.'; return; }
     const target: ImportTarget = { projectId: replacementProjectId, assetId, dateKey: '', assetClass: 'VID' };
-    importQueue.enqueue([{ file, target, destinationLabel: `${projects.find(project => project.id === replacementProjectId)?.name ?? 'Project'} / New version of ${asset.assetCode}` }]);
+    void requestIntake([file], target, assetId);
   }
   async function imageUploadPreview(file: File) {
     const url = URL.createObjectURL(file);
@@ -602,13 +691,56 @@
       return { blob, duration: 0, sourceWidth: image.naturalWidth, sourceHeight: image.naturalHeight };
     } finally { URL.revokeObjectURL(url); }
   }
+  function showInScope(target: ImportTarget) {
+    const folders = folderAncestors(organization.folders, target.folderId).reverse();
+    const showId = folders.find(folder => folder.showId)?.showId ?? projects.find(project => project.id === target.projectId)?.showId;
+    return shows.find(show => show.id === showId);
+  }
+  function localShow(title: string, designation: string) {
+    if (!designation) return undefined;
+    if (designation !== 'new') return designation;
+    const existing = shows.find(show => show.title.trim().toLocaleLowerCase('en') === title.trim().toLocaleLowerCase('en'));
+    if (existing) return existing.id;
+    const show = { id: crypto.randomUUID(), title, abbreviation: allocateShowAbbreviation(title, new Set(shows.map(show => show.abbreviation))) };
+    shows = [...shows, show]; return show.id;
+  }
+  const uploadIntake = createUploadIntake({
+    kind: file => new Promise(resolve => uploadQuestion = { file, resolve: kind => { uploadQuestion = null; resolve(kind); } }),
+    propose: async (target, kind, count) => {
+      if (live) {
+        const response = await fetch('/api/uploads/propose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: target.projectId, folderId: target.folderId, kind, count }) });
+        if (!response.ok) throw new Error('Could not propose names; check the destination and retry.');
+        return (await response.json()).codes;
+      }
+      const show = showInScope(target);
+      if (!show) throw new Error('Choose a Show destination before naming a deliverable.');
+      const used = new Set([...allAssets.map(asset => asset.assetCode), ...importJobs.flatMap(job => job.status !== 'cancelled' && job.target.confirmedAssetCode ? [job.target.confirmedAssetCode] : [])]);
+      const context = wholeWorkContext(folderAncestors(organization.folders, target.folderId).reverse());
+      return proposeDeliverableCodes(show.abbreviation, used, kind, count, context);
+    },
+    confirm: (rows, assets) => new Promise(resolve => uploadPreview = { rows, assets, card: !!rows[0]?.target.assetId, resolve: rows => { uploadPreview = null; resolve(rows); } }),
+    enqueue: requests => importQueue.enqueue(requests),
+  });
+  async function requestIntake(files: readonly File[], target: ImportTarget, cardId?: string) {
+    if (intakeBusy) { feedback = 'Finish or cancel the current upload confirmation first.'; return; }
+    intakeBusy = true;
+    try {
+      const targets = allAssets.filter(asset => asset.projectId === target.projectId && !['archived', 'omitted'].includes(asset.status) && (!asset.availability || asset.availability === 'ready')).map(asset => ({ id: asset.id, code: asset.assetCode, nextVersion: Math.max(0, ...versionsOf(asset.id).map(version => version.version), asset.versionNumber ?? 1) + 1, type: asset.type }));
+      const card = cardId ? targets.find(asset => asset.id === cardId) : undefined;
+      if (cardId && !card) throw new Error('This version target is not ready or available.');
+      uploadDestination = `${projects.find(project => project.id === target.projectId)?.name ?? 'Project'} / ${target.folderId ? folderPath(organization.folders, target.folderId) : card ? card.code : 'Root'}`;
+      const locked = folderAncestors(organization.folders, target.folderId).some(folder => folder.locked);
+      await uploadIntake.request(files, target, card, !!showInScope(target) && !locked, targets);
+    } catch (cause) { feedback = cause instanceof Error ? cause.message : 'Could not confirm this upload.'; }
+    finally { intakeBusy = false; }
+  }
   function importFiles(files: FileList | readonly File[] | null) {
     if (!files?.length) return;
     if (project.archived) { feedback = 'Restore this project before adding media.'; return; }
     if (live) {
       if (projectId === '__empty__') { feedback = 'Create a project before adding media.'; projectDialog = true; return; }
       const target: ImportTarget = { projectId, folderId: importOptions.folderId ?? undefined, dateKey: '', assetClass: importOptions.assetClass };
-      importQueue.enqueue(Array.from(files, file => ({ file, target, destinationLabel: `${project.name}${target.folderId ? ` / ${folderPath(projectFolders, target.folderId)}` : ' / Root'}` })));
+      void requestIntake(Array.from(files), target);
       return;
     }
     const today = new Date();
@@ -616,7 +748,7 @@
     const target: ImportTarget = { projectId, folderId: importOptions.folderId ?? undefined, dateKey, assetClass: importOptions.assetClass };
     const destinationLabel = target.folderId ? `${project.name} / ${folderPath(projectFolders, target.folderId)}` : project.name;
     importOrigins.set(target, navigationRevision);
-    importQueue.enqueue(Array.from(files, file => ({ file, target, destinationLabel })));
+    void requestIntake(Array.from(files), target);
   }
   function commitImport(asset: LocalAsset, target: ImportTarget) {
     if (disposed) throw new Error('The workspace is closed.');
@@ -628,8 +760,18 @@
     const number = Math.max(previous, highest + 1);
     if (!Number.isSafeInteger(number)) throw new Error('Asset sequence exhausted.');
     localStorage.setItem(sequenceKey, String(number + 1));
-    asset.assetCode = `${asset.assetClass}_${target.dateKey}_${String(number).padStart(5, '0')}`;
+    asset.assetCode = target.confirmedAssetCode ?? `${asset.assetClass}_${target.dateKey}_${String(number).padStart(5, '0')}`;
     asset.name = asset.assetCode;
+    asset.versionId = crypto.randomUUID(); asset.versionNumber = 1;
+    if (target.assetId) {
+      const previous = media.find(item => item.id === target.assetId);
+      if (!previous) throw new Error('Version target unavailable.');
+      asset.id = previous.id; asset.assetCode = previous.assetCode; asset.name = previous.name;
+      asset.versionNumber = Math.max(...(localVersions[previous.id] ?? [previous]).map(item => item.versionNumber ?? 1)) + 1;
+      localVersions = { ...localVersions, [asset.id]: [...(localVersions[asset.id] ?? [previous]), asset] };
+      media = media.map(item => item.id === asset.id ? asset : item); prepareImportedPoster(asset); return;
+    }
+    localVersions = { ...localVersions, [asset.id]: [asset] };
     const next = transitionFolderState(organization, {
       type: 'register', projectId: target.projectId, assetIds: [asset.id], folderId: target.folderId
     }, folderAccess);
@@ -641,11 +783,16 @@
     review({ type: 'select', assetId: previousActive });
     // An import must not move someone who has since navigated to another project or review.
     if (enterImportedFolder) { const folderId = next.placements[asset.id].folderId; if (folderId) openRealFolder(target.projectId, folderId); else openFolder(target.projectId, 'all'); }
+    prepareImportedPoster(asset);
+  }
+  function prepareImportedPoster(asset: LocalAsset) {
     if (asset.type === 'video') {
       void thumbnails.extract(asset.sourceFile).then(({ blob, duration, sourceWidth, sourceHeight }) => {
         if (disposed) return;
         const poster = URL.createObjectURL(blob);
-        media = media.map(item => item.id === asset.id ? { ...item, poster, duration, width: sourceWidth, height: sourceHeight } : item);
+        const update = { poster, duration, width: sourceWidth, height: sourceHeight };
+        localVersions = { ...localVersions, [asset.id]: (localVersions[asset.id] ?? []).map(item => item.versionId === asset.versionId ? { ...item, ...update } : item) };
+        media = media.map(item => item.id === asset.id && item.versionId === asset.versionId ? { ...item, ...update } : item);
       }).catch(() => { /* Native playback remains available if a poster cannot be generated. */ });
     }
   }
@@ -655,7 +802,11 @@
   }
   function dropFiles(event: DragEvent) {
     if (!event.dataTransfer?.files.length) return;
-    event.preventDefault(); importFiles(event.dataTransfer.files);
+    event.preventDefault(); event.stopPropagation();
+    const element = event.target instanceof Element ? event.target.closest('[data-upload-asset-id]') : null;
+    const assetId = element?.getAttribute('data-upload-asset-id');
+    if (assetId) { void requestIntake(Array.from(event.dataTransfer.files), { projectId, assetId, dateKey: '', assetClass: importOptions.assetClass }, assetId); return; }
+    importFiles(event.dataTransfer.files);
   }
 
   function select(id: string | null) {
@@ -929,10 +1080,10 @@
     identityDialogOpen = true;
   }
   function openArchived(id: string) { openFolder(id, 'all'); archived = true; }
-  async function createFolder(title: string) {
-    if (live) { await ownerAction('createFolder', { projectId, title, ...(activeFolderId ? { parentFolderId: activeFolderId } : {}) }); return; }
+  async function createFolder(title: string, designation = '') {
+    if (live) { await ownerAction('createFolder', { projectId, title, isShow: String(designation === 'new'), ...(designation && designation !== 'new' ? { showId: designation } : {}), ...(activeFolderId ? { parentFolderId: activeFolderId } : {}) }); return; }
     const id = crypto.randomUUID();
-    organize({ type: 'create', id, projectId, title, parentFolderId: activeFolderId ?? undefined });
+    organize({ type: 'create', id, projectId, title, parentFolderId: activeFolderId ?? undefined, showId: localShow(title, designation) });
     openRealFolder(projectId, id);
   }
   async function renameFolder(folderId: string, title: string) {
@@ -1092,7 +1243,7 @@
       knownVersions = data.snapshot.versions.map(version => ({ id: version._id, assetId: version.assetId, version: version.version,
         processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: data.snapshot?.mediaJobs.some(job => job.versionId === version._id && job.status === "ready" && !!job.spriteKey), sizeBytes: version.sizeBytes,
         mimeType: version.mimeType, excluded: !!version.excluded, metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null,
-        originalFilename: version.originalFilename ?? data.snapshot?.assets.find(asset => asset._id === version.assetId)?.originalFilename ?? null }));
+        originalFilename: version.originalFilename ?? data.snapshot?.assets.find(asset => asset._id === version.assetId)?.originalFilename ?? null, rating: version.rating, source_revision: version.source_revision }));
       processing = data.snapshot.assets.map(item => {
         const job = data.snapshot.mediaJobs.find(job => job.assetId === item._id && job.versionId === item.currentVersionId);
         const version = data.snapshot.versions.find(version => version._id === item.currentVersionId);
@@ -1103,7 +1254,7 @@
       });
       organization = {
         folders: data.snapshot.folders.map(folder => ({ id: folder._id, projectId: folder.projectId,
-          title: folder.title, order: folder.order, parentFolderId: folder.parentFolderId,
+          title: folder.title, order: folder.order, parentFolderId: folder.parentFolderId, showId: folder.showId,
           ...(folder.ownerApp ? { locked: true, ...(folder.externalUrl ? { externalUrl: folder.externalUrl } : {}) } : {}), ...(data.snapshot.connectedFolderIds.includes(folder._id) ? { connected: true } : {}) })),
         placements: Object.fromEntries(data.snapshot.assets.map(asset => [asset._id,
           { projectId: asset.projectId, ...(asset.folderId ? { folderId: asset.folderId } : {}) }]))
@@ -1262,11 +1413,11 @@
   function createProject(event: SubmitEvent) {
     event.preventDefault();
     const name = projectName.trim(); if (!name) return;
-    if (live) { void ownerAction('createProject', { title: name, description: '' }).catch(cause => feedback = String(cause)); return; }
+    if (live) { void ownerAction('createProject', { title: name, description: '', isShow: String(projectDesignation === 'new'), ...(projectDesignation && projectDesignation !== 'new' ? { showId: projectDesignation } : {}) }).catch(cause => feedback = String(cause)); return; }
     const id = crypto.randomUUID();
-    projects = [...projects, { id, name }];
+    projects = [...projects, { id, name, showId: localShow(name, projectDesignation) }];
     openFolder(id, 'all');
-    projectName = ''; projectDialog = false;
+    projectName = ''; projectDesignation = ''; projectDialog = false;
   }
   async function saveProjectIdentity(id: string, draft: ProjectIdentityDraft) {
     if (live) { await ownerAction('updateProject', { projectId: id, title: draft.name, description: draft.description, clientName: draft.clientName, brandColor: draft.brandColor }); return; }
@@ -1300,7 +1451,8 @@
     importQueue.dispose();
     thumbnails.dispose();
     for (const folder of organization.folders) if (folder.coverImageUrl) URL.revokeObjectURL(folder.coverImageUrl);
-    for (const asset of media) {
+    uploadQuestion?.resolve(null); uploadPreview?.resolve(null);
+    for (const asset of new Set([...media, ...Object.values(localVersions).flat()])) {
       URL.revokeObjectURL(asset.url);
       if (asset.poster) URL.revokeObjectURL(asset.poster);
     }
@@ -1309,7 +1461,7 @@
 <svelte:window onkeydown={mediaKeydown}/>
 <svelte:head><title>Review Room — Studio</title><meta name="description" content="A focused space to watch, consider, and refine your work."/></svelte:head>
 <input class="visually-hidden" tabindex="-1" aria-label="Choose local media" bind:this={picker} type="file" accept="video/*,image/*" multiple onchange={() => { importFiles(picker.files); picker.value = ''; }}/>
-{#snippet projectControls()}<ImportQueue persistent={live} jobs={importJobs} onRetry={importQueue.retry} onCancel={importQueue.cancel} onClear={importQueue.clearFinished}/>{#if !project.archived}{#if !live}<ProjectAccessDialog projectId={project.id} projectTitle={project.name}/><ShareDialog projectId={project.id} projectTitle={project.name} canManage={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} {appearance}/>{/if}<ProjectIdentityDialog bind:open={identityDialogOpen} {project} persistent={live} canEdit={folderAccess.isAdmin && folderAccess.editableProjectIds.includes(project.id)} canArchive={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} onArchive={() => archiveProject(project.id)} onArchiveFocus={focusProjectHeading} onSave={draft => saveProjectIdentity(project.id, draft)}/>{#if !archived}<FolderActions coverUrl={activeFolder ? folderCoverUrl(activeFolder, allAssets) : undefined} hasCustomCover={!!(activeFolder?.coverImageUrl || activeFolder?.coverAssetId)} onCover={setFolderCover} folders={projectFolders} folderLabels={folderDestinations} onMoveFolder={moveFolder} onCopy={live ? () => beginCopy(checked.ids.filter(id => visibleIds.includes(id))) : undefined} persistent={live} {activeFolderId} canManage={true} selectedCount={checked.ids.length} onCreate={createFolder} onRename={renameFolder} onRemove={removeFolder} onMove={moveChecked}/>{:else if checked.ids.length}<button class="secondary-button" onclick={restoreChecked}>Restore {checked.ids.length}</button>{/if}{#if active}<button class="secondary-button" aria-pressed={phoneViewport.current ? phoneReviewTab === 'notes' : showInspector} title="Notes & info" onclick={() => { if (phoneViewport.current) { phoneReviewTab = 'notes'; phoneToolsOpen = false; } else showInspector = !showInspector; }}><PanelRightOpen size={16}/> Notes & info</button>{/if}<ImportOptions persistent={live} folders={folderDestinations} folderId={importOptions.folderId} assetClass={importOptions.assetClass} onChange={value => importOptions = value}/><button class="primary-button" title={`Add media to ${projectFolders.find(folder => folder.id === importOptions.folderId)?.title ?? "project root"}`} onclick={() => picker.click()}><Plus size={18}/> Add media</button>{/if}{/snippet}
+{#snippet projectControls()}<ImportQueue persistent={live} jobs={importJobs} onRetry={importQueue.retry} onCancel={importQueue.cancel} onClear={importQueue.clearFinished}/>{#if !project.archived}{#if !live}<ProjectAccessDialog projectId={project.id} projectTitle={project.name}/><ShareDialog projectId={project.id} projectTitle={project.name} canManage={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} {appearance}/>{/if}<ProjectIdentityDialog bind:open={identityDialogOpen} {project} persistent={live} canEdit={folderAccess.isAdmin && folderAccess.editableProjectIds.includes(project.id)} canArchive={projectOwnerAccess.isAdmin && projectOwnerAccess.ownedProjectIds.includes(project.id)} onArchive={() => archiveProject(project.id)} onArchiveFocus={focusProjectHeading} onSave={draft => saveProjectIdentity(project.id, draft)}/>{#if !archived}<FolderActions onSendTo={live ? sendFolder : undefined} {shows} coverUrl={activeFolder ? folderCoverUrl(activeFolder, allAssets) : undefined} hasCustomCover={!!(activeFolder?.coverImageUrl || activeFolder?.coverAssetId)} onCover={setFolderCover} folders={projectFolders} folderLabels={folderDestinations} onMoveFolder={moveFolder} onCopy={live ? () => beginCopy(checked.ids.filter(id => visibleIds.includes(id))) : undefined} persistent={live} {activeFolderId} canManage={true} selectedCount={checked.ids.length} onCreate={createFolder} onRename={renameFolder} onRemove={removeFolder} onMove={moveChecked}/>{:else if checked.ids.length}<button class="secondary-button" onclick={restoreChecked}>Restore {checked.ids.length}</button>{/if}{#if active}<button class="secondary-button" aria-pressed={phoneViewport.current ? phoneReviewTab === 'notes' : showInspector} title="Notes & info" onclick={() => { if (phoneViewport.current) { phoneReviewTab = 'notes'; phoneToolsOpen = false; } else showInspector = !showInspector; }}><PanelRightOpen size={16}/> Notes & info</button>{/if}{#if !activeFolder?.locked && !(activeFolder?.showId ?? project.showId)}<button class="secondary-button" onclick={() => { showDesignation = 'new'; showIdentityOpen = true; }}>Set as Show</button>{/if}<ImportOptions persistent={live} folders={folderDestinations} folderId={importOptions.folderId} assetClass={importOptions.assetClass} onChange={value => importOptions = value}/><button class="primary-button" title={`Add media to ${projectFolders.find(folder => folder.id === importOptions.folderId)?.title ?? "project root"}`} onclick={() => picker.click()}><Plus size={18}/> Add media</button>{/if}{/snippet}
 {#snippet accountControls()}<DocumentationLink/>{#if live}<WorkActivity feed={activityFeed} onOpen={openActivity}/>{/if}{#if folderAccess.isAdmin}<FeedbackNotifications groups={inbox} onNavigateFocus={focusInboxDestination} onOpenNote={openInboxNote} onToggleComplete={toggleInboxNote}/>{/if}{#if live}<OwnerAccountMenu/>{:else}<AccountDialog/>{/if}{/snippet}
 {#snippet sharingControl()}{#if data.snapshot}<Stage1SharingDialog snapshot={data.snapshot} onVersionFile={queueReplacement} uploadContext={!project.archived && projectId !== "__empty__" ? {folders:folderDestinations,...importOptions,onChange:value => importOptions = value,onChoose:() => picker.click()} : undefined} destinationContext={!project.archived && projectId !== "__empty__" && projectOwnerAccess.ownedProjectIds.includes(projectId) ? {projectId,folderId:activeFolderId,selectedVersionIds:destinationSelection} : undefined}/>{/if}{/snippet}
 {#snippet childFolderLinks()}{#each childFolders as folder (folder.id)}
@@ -1376,6 +1528,7 @@
     <div class="page-content folder-workspace">
       <section class="project-heading" class:identity-banner={showsProjectIdentity && !!project.bannerUrl} style:--project-accent={project.brandColor ?? "#14b8a6"}>{#if showsProjectIdentity && project.bannerUrl}<img class="project-banner" src={project.bannerUrl} alt=""/>{/if}<div class="project-heading-copy">{#if ancestors.length && !archived}<nav class="folder-path" aria-label="Folder path" bind:this={folderPathBar}><ol><li><button type="button" onclick={projectOverview}><span>{project.name}</span></button></li>{#each ancestors as ancestor, index (ancestor.id)}<li><span class="folder-path-separator" aria-hidden="true">/</span>{#if index === ancestors.length - 1 && !activeCollectionId}<span class="folder-path-current" class:locked={ancestor.locked} aria-current="page">{#if ancestor.locked}<FolderLock size={13}/>{/if}<span>{ancestor.title}</span></span>{:else}<button type="button" class:locked={ancestor.locked} onclick={() => openRealFolder(projectId, ancestor.id)}>{#if ancestor.locked}<FolderLock size={13}/>{/if}<span>{ancestor.title}</span></button>{/if}</li>{/each}{#if activeFolderLink && !activeCollectionId}<li><a class="folder-path-link" href={activeFolderLink.href} target="_blank" rel="noopener noreferrer" title={`Opens ${activeFolderLink.host} in a new tab`}><span>Open in Creative Studio Pro</span><ArrowUpRight size={12}/></a></li>{/if}</ol></nav>{/if}<h1 bind:this={projectHeading} tabindex="-1">{locationName}</h1>{#if project.archived || project.clientName || project.description}<p class="subtitle" class:subtitle-placeholder={!isProjectRoot} aria-hidden={!isProjectRoot} title={project.description}>{project.archived ? "Archived project" : project.clientName || project.description}</p>{/if}</div>{#if !phoneViewport.current}<div class="project-tools">{@render projectControls()}</div>{/if}</section>
       {#if feedback}<div class="notice" role="status">{feedback}<button class="icon-button" aria-label="Dismiss message" onclick={() => feedback = ''}><X size={16}/></button></div>{/if}
+      {#if live && deliveryMessage}<p role="status">{deliveryMessage}</p>{/if}
       {#if project.archived}<section class="archived-project-state" aria-label="Archived project">
         <h2>This project is archived.</h2><p>Your media, folders and feedback are retained.</p>
         <div><button class="primary-button" onclick={() => { restoreProject(project.id); void focusProjectHeading(); }}>Restore project</button><button class="secondary-button" onclick={() => projectDialog = true}>New project</button></div>
@@ -1415,7 +1568,7 @@
         </div>
       {/if}
       {#if checked.ids.length}
-            <SelectionBar count={checked.ids.length} visibleCount={visible.length} access={localAccess} canEditMetadata={true} onTags={batchTags}
+            <SelectionBar count={checked.ids.length} visibleCount={visible.length} access={localAccess} canEditMetadata={true} onTags={batchTags} onSendTo={live ? () => sendTo(destinationSelection) : undefined}
               selectedAssets={allAssets.filter(asset => checked.ids.includes(asset.id)).map(asset => ({id:asset.id,title:asset.name,shortlisted:asset.shortlisted}))} onDelete={deleteChecked}
               onselectvisible={() => checked = transitionSelection(checked, { type: 'select-visible', visibleIds })}
               onclear={() => checked = transitionSelection(checked, { type: 'clear' })}
@@ -1436,7 +1589,7 @@
               <section class="media-group" aria-label={filters.groupBy === 'none' ? 'Assets' : group.label}>
                 {#if filters.groupBy !== 'none'}<h3 class="group-heading">{group.label}<span>{group.assets.length}</span></h3>{/if}
                 {#if view === 'table'}<AssetTable onFixMisfiled={live ? id => { misfiledAssetId = id; misfiledOpen = true; } : undefined} onDragStart={startAssetDrag} onDragEnd={endAssetDrag} assets={group.assets} {activeId} checkedIds={checked.ids} onSelect={openReview} onCheck={checkAsset} onReview={review}/>
-                {:else}<MediaCards onFixMisfiled={live ? id => { misfiledAssetId = id; misfiledOpen = true; } : undefined} onDragStart={startAssetDrag} onDragEnd={endAssetDrag} access={localAccess} onReview={review} assets={group.assets} {activeId} checkedIds={checked.ids} {appearance} {view} onOpen={openReview} onCheck={checkAsset} versionsFor={live ? versionsOf : undefined} currentVersionFor={currentVersionOf} onSelectVersion={live ? chooseCardVersion : undefined}/>{/if}
+                {:else}<MediaCards deliveryFor={live ? deliveryFor : undefined} onDelivery={actOnDelivery} onFixMisfiled={live ? id => { misfiledAssetId = id; misfiledOpen = true; } : undefined} onDragStart={startAssetDrag} onDragEnd={endAssetDrag} access={localAccess} onReview={review} assets={group.assets} {activeId} checkedIds={checked.ids} {appearance} {view} onOpen={openReview} onCheck={checkAsset} versionsFor={versionsOf} currentVersionFor={currentVersionOf} onSelectVersion={chooseCardVersion}/>{/if}
               </section>
             {/each}
           {/if}
@@ -1484,12 +1637,15 @@
     <Dialog.Description class="dialog-description">Includes Videos, Images, and Shortlist.</Dialog.Description>
     <form onsubmit={createProject}>
       <label class="filter-field">Project name<input class="project-name-input" bind:value={projectName} placeholder="Untitled project" required maxlength="100"/></label>
+      <ShowDesignation bind:value={projectDesignation} {shows}/>
       <div class="filter-actions"><Dialog.Close class="secondary-button">Cancel</Dialog.Close><button class="primary-button" type="submit" disabled={!projectName.trim()}><Plus size={16}/> Create project</button></div>
     </form>
   </Dialog.Content></Dialog.Portal>
 </Dialog.Root>
 
-{#if !phoneViewport.current && live && projectId !== '__empty__'}<DestinationSyncDialog bind:open={destinationDialogOpen} {projectId} folderId={activeFolderId} selectedVersionIds={destinationSelection}/>{/if}
+{#if live && projectId !== '__empty__'}<DestinationSyncDialog bind:open={destinationDialogOpen} {projectId} folderId={destinationShortcut ? destinationShortcut.folderId : activeFolderId} preselectOnly={!!destinationShortcut} requestedAction={destinationShortcut?.action} selectedVersionIds={destinationShortcut?.versionIds ?? destinationSelection}/>{/if}
+{#key uploadPreview ?? uploadQuestion}<UploadConfirmation question={uploadQuestion} preview={uploadPreview} destination={uploadDestination}/>{/key}
+<Dialog.Root bind:open={showIdentityOpen}><Dialog.Portal><Dialog.Overlay class="dialog-overlay"/><Dialog.Content class="filter-sheet"><Dialog.Title class="dialog-title">Set {activeFolder?.title ?? project.name} as Show</Dialog.Title><Dialog.Description class="dialog-description">Create a stable show identity or link an existing show. Existing media and codes stay unchanged.</Dialog.Description><form onsubmit={designateLocation}><ShowDesignation bind:value={showDesignation} {shows}/>{#if showIdentityError}<p role="alert">{showIdentityError}</p>{/if}<div class="filter-actions"><Dialog.Close class="secondary-button">Cancel</Dialog.Close><button class="primary-button" disabled={!showDesignation}>Set as Show</button></div></form></Dialog.Content></Dialog.Portal></Dialog.Root>
 <style>
   .library-navigation { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; padding: 0 0 8px; margin: 0 0 10px; scrollbar-width: thin; }
   .folder-path { margin: 0 0 6px 0; overflow-x: auto; scrollbar-width: none; }

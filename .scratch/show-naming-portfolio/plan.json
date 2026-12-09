@@ -1,0 +1,35 @@
+{
+  "tracker": "GitHub Issues",
+  "project": "gordo-v1su4/review-room-svelte#40",
+  "mode": "parallel",
+  "maxActive": 4,
+  "parallelReason": "Owner explicitly requested parallel implementation. Naming and version feedback use isolated source worktrees; destination compatibility uses its own repository/worktree. Coordinator alone integrates shared files. Reviewed candidates remain open/In review while delivery begins on their verified interfaces; umbrella40 retains native final-acceptance blockers, so no unfinished issue is marked Done.",
+  "order": [
+    "6887946037",
+    "6887946198",
+    "6887946570",
+    "6887946381"
+  ],
+  "authorization": "User: 'And let's run these in parallel as much as we can'; explicit async approval of numbering/batch defaults, current-only migration and all three TDD seams.",
+  "readinessMessage": "All four candidates are In review and implementation writers have released ownership. Review Room draft PR44 includes current main and has zero remaining independent Standards/Spec findings. Trailer Feed draft PR10 and actual local sender/receiver/player checks pass; coordinated explicit deployment and private runtime acceptance remain open under umbrella40.",
+  "contextByIssue": {
+    "6887946037": "/root/implement_naming",
+    "6887946198": "/root/implement_ratings",
+    "6887946570": "/root/implement_target",
+    "6887946381": "/root/implement_delivery"
+  },
+  "scopes": {
+    "6887946037": "Add show identity, confirmed Trailer/Episode names and drop-on-card versions",
+    "6887946198": "Store and edit independent ratings for each asset version",
+    "6887946570": "Consume version ratings and preserve take numbers in the existing portfolio player",
+    "6887946381": "Send to, explicit publication, automatic shared updates, exclusion withdrawal/restore"
+  },
+  "workspaces": {
+    "6887946037": "C:\\Users\\Gordo\\.codex\\worktrees\\rr-show-naming\\review-room-svelte",
+    "6887946198": "C:\\Users\\Gordo\\.codex\\worktrees\\rr-version-ratings\\review-room-svelte",
+    "6887946570": "C:\\Users\\Gordo\\.codex\\worktrees\\tf-portfolio-compat\\trailer-feed",
+    "6887946381": "C:\\Users\\Gordo\\.codex\\worktrees\\rr-portfolio-delivery\\review-room-svelte"
+  },
+  "coupledWork": [],
+  "completion": {}
+}

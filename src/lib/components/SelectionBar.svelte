@@ -6,7 +6,8 @@
   import type { ReviewAccess } from '../review-session';
   import { selectionPermissions } from '../media-selection';
   import DeleteSelected from './DeleteSelected.svelte';
-  let { count, visibleCount, access = { kind: 'none' }, onselectvisible, onclear, onshortlist, onstatus, onrate, onTags, canEditMetadata = false, selectedAssets = [], onDelete }: {
+  let { count, visibleCount, access = { kind: 'none' }, onselectvisible, onclear, onshortlist, onstatus, onrate, onTags, canEditMetadata = false, selectedAssets = [], onDelete, onSendTo }: {
+    onSendTo?: () => void;
     selectedAssets?: readonly { id: string; title: string; shortlisted?: boolean }[];
     onDelete?: (ids: string[]) => Promise<void>;
     onTags?: (tags: string[], mode: 'add' | 'remove') => void;
@@ -37,6 +38,7 @@
 
 <div class="selection-bar" role="group" aria-label="Selected asset actions">
   <span class="sr-only" aria-live="polite">{count} selected</span>
+  {#if onSendTo}<button type="button" disabled={count === 0} onclick={onSendTo}>Send to</button>{/if}
   <button type="button" title="Select all visible" aria-label="Select all visible" disabled={visibleCount === 0} onclick={onselectvisible}><CheckCheck size={16}/><span class="selection-label">Select all</span></button>
   <button type="button" title="Clear selection" aria-label="Clear" disabled={count === 0} onclick={onclear}><X size={16}/><span class="selection-label">Clear</span></button>
   {#if onDelete}<DeleteSelected assets={selectedAssets} canDelete={access.kind === 'project' && access.memberRole === 'owner'} {onDelete}/>{/if}

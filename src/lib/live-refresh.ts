@@ -9,6 +9,7 @@ import { acceptsProcessingUpdate, type ProcessingUpdate } from './processing';
 export type LiveVersion = {
   id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean;
   sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null;
+  rating?: number; source_revision?: number;
   /** This take's own original filename (older takes report the asset's). */
   originalFilename?: string | null;
 };

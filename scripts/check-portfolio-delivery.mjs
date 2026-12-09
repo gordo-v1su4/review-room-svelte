@@ -1,0 +1,86 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+
+const origin = process.env.RR_QA_ORIGIN ?? 'http://127.0.0.1:5278';
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+const requests = [];
+let failRetry = true;
+const pageErrors = [];
+page.on('pageerror', error => pageErrors.push(error.message));
+const versions = ['a', 'b'].map(id => ({ versionId: `version-${id}`, assetId: id, assetCode: `VID_CHECK_${id}`, title: `Clip ${id}`, version: 1, isCurrent: true, expectedMetadataUpdatedAt: null, sourceCreatedAt: 1, images: [], ready: true, excluded: false }));
+const snapshot = { projectTitle: 'Processing checks', folders: [{ id: 'folder', title: '20261002' }], versions, connections: [{ _id: 'connection', folderId: 'folder', targetRunId: 'qa-target' }], items: [], batches: [], unsyncs: [], refreshes: [] };
+await page.route('**/api/owner-processing', route => route.fulfill({ json: [] }));
+await page.route('**/api/owner-changes**', route => route.fulfill({ json: { cursor: '1', assets: [], versions: [], removedAssets: [] } }));
+await page.route('**/api/owner-sync**', async route => {
+  if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'retry' && failRetry) { failRetry = false; await route.abort('connectionfailed'); return; }
+  if (route.request().method() === 'POST') { requests.push(route.request().postDataJSON()); await route.fulfill({ json: { ok: true } }); }
+  else await route.fulfill({ json: snapshot });
+});
+try {
+  await page.goto(`${origin}/dev/processing-workspace`);
+  await page.getByRole('button', { name: '20261002', exact: false }).first().click();
+  assert.equal(await page.getByLabel('Trailer Feed for VID_CHECK_a', { exact: true }).textContent(), 'Not syncedSync');
+  await page.getByLabel('Select VID_CHECK_a', { exact: true }).check();
+  await page.getByRole('button', { name: 'Send to', exact: true }).click({ timeout: 3000 });
+  await page.getByRole('dialog', { name: 'Trailer Feed', exact: true }).waitFor();
+  await page.getByText('Publication order · 1', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('checkbox').filter({ hasText: '' }).count() > 0, true);
+  assert.equal(requests.length, 0, 'opening Send to must not publish');
+  await page.getByRole('checkbox', { name: /I authorize Trailer Feed/ }).check();
+  await page.getByRole('button', { name: 'Sync selected versions', exact: true }).click();
+  assert.deepEqual(requests[0].versions, [{ versionId: 'version-a', expectedMetadataUpdatedAt: null }]);
+  assert.equal(requests[0].connectionId, 'connection');
+  await page.getByRole('button', { name: 'Close destinations' }).click();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await page.getByRole('button', { name: 'Folder settings for 20261002' }).click();
+  await page.getByRole('menuitem', { name: 'Send to', exact: true }).click();
+  await page.getByText('Publication order · 2', { exact: true }).waitFor();
+  assert.equal(requests.length, 1, 'folder shortcut requires fresh confirmation');
+  await page.screenshot({ path: 'output/playwright/portfolio-send-to.png', fullPage: true });
+  await page.getByRole('button', { name: 'Close destinations' }).click();
+  const published = { id: 'job-a', batchId: 'batch-a', connectionId: 'connection', consentGeneration: 1, versionId: 'version-a', state: 'queued', canSyncAgain: false };
+  snapshot.items.push(published);
+  const card = page.getByLabel('Trailer Feed for VID_CHECK_a', { exact: true });
+  await page.waitForFunction(() => document.querySelector('[aria-label="Trailer Feed for VID_CHECK_a"]')?.textContent.includes('Syncing'));
+  assert.equal(await page.getByLabel('Trailer Feed for VID_CHECK_b', { exact: true }).textContent(), 'Not syncedSync');
+  published.state = 'failed';
+  await card.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByText(/Could not retry delivery.*saved operation/).waitFor({ timeout: 5000 });
+  assert.equal(requests.length, 1, 'transport failure must preserve the existing saved operation');
+  assert.deepEqual(pageErrors, []);
+  await card.getByRole('button', { name: 'Retry', exact: true }).click();
+  assert.deepEqual(requests[1], { action: 'retry', batchId: 'batch-a' });
+  published.state = 'synced';
+  await page.waitForFunction(() => document.querySelector('[aria-label="Trailer Feed for VID_CHECK_a"]')?.textContent.includes('Synced'));
+  await card.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm removal', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Close destinations' }).click();
+  published.state = 'disconnected'; published.targetState = 'unsync_pending'; published.excluded = true;
+  snapshot.unsyncs.push({ id: 'unsync-a', jobId: 'job-a', state: 'queued', attempts: 1, lastError: 'Target offline' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="Trailer Feed for VID_CHECK_a"]')?.textContent.includes('withdrawal retrying'));
+  assert.equal(await card.getByRole('button', { name: 'Sync', exact: true }).count(), 0);
+  snapshot.unsyncs[0].state = 'complete'; published.targetState = 'target_suppressed';
+  await page.waitForFunction(() => document.querySelector('[aria-label="Trailer Feed for VID_CHECK_a"]')?.textContent.includes('withdrawn'));
+  await page.screenshot({ path: 'output/playwright/portfolio-withdrawal.png', fullPage: true });
+  snapshot.items = []; snapshot.unsyncs = []; snapshot.connections[0].folderId = undefined; snapshot.folders[0].locked = true;
+  await page.goto(`${origin}/dev/portfolio-managed`);
+  await page.getByRole('button', { name: '20261002', exact: false }).first().click();
+  await page.getByRole('button', { name: 'Folder settings for 20261002' }).click();
+  assert.equal(await page.getByRole('menuitem', { name: 'Rename folder', exact: true }).getAttribute('aria-disabled'), 'true');
+  await page.getByRole('menuitem', { name: 'Send to', exact: true }).click();
+  await page.getByText('Publication order · 2', { exact: true }).waitFor();
+  assert.match(await page.getByLabel('Source scope', { exact: true }).textContent(), /Whole project/);
+  await page.screenshot({ path: 'output/playwright/portfolio-managed-source.png', fullPage: true });
+  await page.getByRole('button', { name: 'Close destinations' }).click();
+  snapshot.versions = [];
+  await page.getByRole('button', { name: 'Folder settings for 20261002' }).click();
+  await page.getByRole('menuitem', { name: 'Send to', exact: true }).click();
+  await page.getByText('Publication order · 0', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Sync selected versions', exact: true }).isDisabled(), true);
+  console.log('PASS: selected-card and folder Send to preselect exact versions; explicit publication is required. Fixture transport only.');
+  console.log('PASS: exact-version card states, retry, remove and excluded withdrawal progress. Fixture transport only.');
+  console.log('PASS: managed-folder Send to uses root delivery while Rename remains disabled. Fixture transport only.');
+  console.log('PASS: empty explicit selection stays empty. Fixture transport only.');
+} catch (error) { await page.screenshot({ path: 'output/playwright/portfolio-failure.png', fullPage: true }); throw error; }
+finally { await browser.close(); }

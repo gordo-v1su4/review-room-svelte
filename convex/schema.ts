@@ -62,6 +62,10 @@ const annotationStroke = v.object({
 });
 
 const applicationTables = {
+  shows: defineTable({
+    title: v.string(), nameKey: v.string(), abbreviation: v.string(),
+    createdBy: v.id('appUsers'), createdAt: v.number(),
+  }).index('by_creator', ['createdBy']),
   appUsers: defineTable({
     authUserId: v.id("users"),
     name: v.string(),
@@ -70,6 +74,7 @@ const applicationTables = {
   }).index("by_auth_user", ["authUserId"]),
 
   projects: defineTable({
+    showId: v.optional(v.id('shows')),
     title: v.string(),
     slug: v.string(),
     clientName: v.optional(v.string()),
@@ -112,6 +117,7 @@ const applicationTables = {
     .index("by_project_pattern", ["projectId", "pattern"]),
 
   projectFolders: defineTable({
+    showId: v.optional(v.id('shows')),
     projectId: v.id("projects"),
     parentFolderId: v.optional(v.id("projectFolders")),
     title: v.string(),
@@ -146,6 +152,8 @@ const applicationTables = {
     folderId: v.optional(v.id("projectFolders")),
     mergedIntoAssetId: v.optional(v.id("videos")),
     reason: v.union(v.literal("filed_as_take"), v.literal("deleted")),
+    // Preserve recovery provenance if the original card was merged into another asset.
+    legacyRating: v.optional(v.object({ rating: v.number(), versionId: v.optional(v.id('assetVersions')), capturedAt: v.number() })),
     removedAt: v.number(),
   }).index("by_project_removed", ["projectId", "removedAt"]),
 
@@ -199,6 +207,8 @@ const applicationTables = {
     status,
     viewed: v.boolean(),
     rating: v.number(),
+    // Recovery record for the approved current-take-only migration. Never overwrite it.
+    legacyRating: v.optional(v.object({ rating: v.number(), versionId: v.optional(v.id('assetVersions')), capturedAt: v.number() })),
     isSelect: v.boolean(),
     commentCount: v.number(),
     tags: v.array(v.string()),
@@ -294,6 +304,8 @@ const applicationTables = {
   assetVersions: defineTable({
     assetId: v.id("videos"),
     version: v.number(),
+    rating: v.optional(v.number()),
+    sourceRevision: v.optional(v.number()),
     originalKey: v.string(),
     posterKey: v.optional(v.string()),
     mimeType: v.string(),

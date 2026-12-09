@@ -1,6 +1,8 @@
 import { purgeDependencyBatch } from './lib/archivePurge';
 import { sourceDeleted } from './destinationRemovals';
 import { parseVersionMetadata, writeVersionMetadata } from './lib/versionMetadata';
+import { ensureVersionRatings, versionFeedback, writeVersionRating } from './lib/versionRatings';
+import { refreshPublishedVersion } from './lib/portfolioUpdates';
 import { importedMediaMetadata } from './lib/sourceImport';
 import { v, ConvexError } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -13,6 +15,8 @@ import { validateFolderParent, disposeFolder } from './lib/folderTree';
 import { changedSince, setCurrentAssetVersion, setVersionExclusion } from './lib/seriesAssets';
 import { fileAsTake, moveMisfiled } from './lib/misfiled';
 import { copyAssetsToFolder, sharedStorageKeys } from './lib/assetCopy';
+import { designateShow, proposeWholeWork } from './lib/showIdentity';
+import { assertFolderChangeable } from './lib/folderLock';
 import { versionFilename } from './lib/versionFilename';
 
 const OWNER_EMAIL = "owner@review-room.invalid";
@@ -48,6 +52,7 @@ export const snapshot = internalQuery({
   handler: async (ctx) => {
     const profile = await owner(ctx);
     const projects = await ctx.db.query("projects").withIndex("by_creator", (q) => q.eq("createdBy", profile._id)).collect();
+    const shows = await ctx.db.query('shows').withIndex('by_creator', q => q.eq('createdBy', profile._id)).collect();
     const projectIds = new Set(projects.map((project) => project._id));
     const folders = (await Promise.all(projects.map((project) => ctx.db.query('projectFolders')
       .withIndex('by_project', q => q.eq('projectId', project._id)).collect()))).flat();
@@ -77,7 +82,9 @@ export const snapshot = internalQuery({
         importedMetadata.push(...importedMediaMetadata(record.sourceDocumentsJson, record.mediaMappingsJson));
       }
     }
-    return { projects, folders, connectedFolderIds, assets, versions, mediaJobs, comments, publications, showcases, links, importedMetadata, projectIds: Array.from(projectIds) };
+    const feedbackVersions: (Doc<'assetVersions'> & { source_revision?: number })[] = versions.map(version => ({ ...version,
+      ...versionFeedback(assets.find(asset => asset._id === version.assetId)!, version) }));
+    return { projects, folders, shows, connectedFolderIds, assets, versions: feedbackVersions, mediaJobs, comments, publications, showcases, links, importedMetadata, projectIds: Array.from(projectIds) };
   },
 });
 
@@ -102,13 +109,13 @@ async function processingOf(ctx: Ctx, asset: Doc<'videos'>) {
 
 /** One take as the workspace lists it. Exposes no storage keys. */
 async function versionDetailsOf(ctx: Ctx, version: Doc<'assetVersions'>) {
-  const job = await ctx.db.query("mediaJobs").withIndex("by_version", q => q.eq("versionId", version._id)).unique();
   const asset = await ctx.db.get(version.assetId);
+  if (!asset) throw new Error('Asset unavailable');
+  const job = await ctx.db.query("mediaJobs").withIndex("by_version", q => q.eq("versionId", version._id)).unique();
   return { id: version._id, assetId: version.assetId, version: version.version,
     processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: !!(job?.status === "ready" && job.spriteKey),
     sizeBytes: version.sizeBytes, mimeType: version.mimeType, excluded: !!version.excluded,
-    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null,
-    originalFilename: asset ? versionFilename(version, asset) : version.originalFilename ?? null };
+    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null, originalFilename: versionFilename(version, asset), ...versionFeedback(asset, version) };
 }
 
 // Observation exposes no storage keys, credentials or review-link tokens.
@@ -296,7 +303,7 @@ export const deleteUnpublishedAsset = internalMutation({
 });
 
 export const createProject = internalMutation({
-  args: { title: v.string(), description: v.optional(v.string()) },
+  args: { title: v.string(), description: v.optional(v.string()), isShow: v.optional(v.boolean()), showId: v.optional(v.id('shows')) },
   handler: async (ctx, args) => {
     const profile = await owner(ctx);
     return await createPersonalProject(ctx, profile._id, args);
@@ -313,10 +320,39 @@ export const updateProject = internalMutation({
 });
 
 export const createFolder = internalMutation({
-  args: { projectId: v.id('projects'), title: v.string(), parentFolderId: v.optional(v.id('projectFolders')) },
+  args: { projectId: v.id('projects'), title: v.string(), parentFolderId: v.optional(v.id('projectFolders')), isShow: v.optional(v.boolean()), showId: v.optional(v.id('shows')) },
   handler: async (ctx, args) => {
     const profile = await owner(ctx);
-    return await createPersonalFolder(ctx, profile._id, args.projectId, args.title, args.parentFolderId);
+    return await createPersonalFolder(ctx, profile._id, args.projectId, args.title, args.parentFolderId, args);
+  },
+});
+
+export const designateLocation = internalMutation({
+  args: { projectId: v.id('projects'), folderId: v.optional(v.id('projectFolders')), showId: v.optional(v.id('shows')) },
+  handler: async (ctx, args) => {
+    const { project, profile } = await ownedProject(ctx, args.projectId);
+    const folder = args.folderId ? await ctx.db.get(args.folderId) : null;
+    if (args.folderId && (!folder || folder.projectId !== project._id)) throw new Error('Folder unavailable');
+    if (folder) assertFolderChangeable(folder, {}, 'designated as a show');
+    const folders = await ctx.db.query('projectFolders').withIndex('by_project', q => q.eq('projectId', project._id)).collect();
+    if (!folder && folders.some(item => item.ownerApp)) throw new Error('Managed project identity is protected; create a linked Show location');
+    let ancestor = folder;
+    const seen = new Set<string>();
+    while (ancestor?.parentFolderId && !seen.has(ancestor._id)) {
+      seen.add(ancestor._id);
+      ancestor = folders.find(item => item._id === ancestor!.parentFolderId) ?? null;
+      if (ancestor) assertFolderChangeable(ancestor, {}, 'designated as a show');
+    }
+    const imports = await ctx.db.query('sourceImports').withIndex('by_project', q => q.eq('projectId', project._id)).collect();
+    if (imports.some(record => !folder || record.folderId === folder._id)) throw new Error('Imported show identity is protected; create a linked Show location');
+    const location = folder ?? project;
+    if (location.showId) {
+      if (args.showId && args.showId !== location.showId) throw new Error('Show identity is already assigned');
+      return location.showId;
+    }
+    const showId = await designateShow(ctx, profile._id, location.title, { isShow: true, showId: args.showId });
+    await ctx.db.patch(location._id, { showId, updatedAt: Date.now() });
+    return showId;
   },
 });
 
@@ -404,10 +440,18 @@ export const removeFolder = internalMutation({
 });
 
 export const beginUpload = internalMutation({
-  args: { projectId: v.id("projects"), folderId: v.optional(v.id('projectFolders')), assetId: v.optional(v.id("videos")), originalFilename: v.string(), mimeType: v.string(), sizeBytes: v.number() },
+  args: { projectId: v.id("projects"), folderId: v.optional(v.id('projectFolders')), assetId: v.optional(v.id("videos")), confirmedAssetCode: v.optional(v.string()), originalFilename: v.string(), mimeType: v.string(), sizeBytes: v.number() },
   handler: async (ctx, args) => {
     const profile = await owner(ctx);
     return await beginPersonalUpload(ctx, profile._id, args);
+  },
+});
+
+export const proposeUpload = internalQuery({
+  args: { projectId: v.id('projects'), folderId: v.optional(v.id('projectFolders')), kind: v.union(v.literal('trailer'), v.literal('episode')), count: v.number() },
+  handler: async (ctx, args) => {
+    const { profile } = await ownedProject(ctx, args.projectId);
+    return await proposeWholeWork(ctx, profile._id, args);
   },
 });
 
@@ -494,24 +538,44 @@ export const versionDetails = internalQuery({
 export const updateAssetReview = internalMutation({
   args: { assetId: v.id('videos'), status: v.optional(v.string()),
     rating: v.optional(v.number()), shortlisted: v.optional(v.boolean()),
-    viewed: v.optional(v.boolean()) },
+    viewed: v.optional(v.boolean()), versionId: v.optional(v.id('assetVersions')), expectedSourceRevision: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
     if (!asset) throw new Error('Asset unavailable');
     await ownedProject(ctx, asset.projectId);
-    const patch: { status?: 'awaiting_review' | 'needs_changes' | 'approved'; rating?: number; isSelect?: boolean; viewed?: boolean; updatedAt: number } = { updatedAt: Date.now() };
+    const patch: { status?: 'awaiting_review' | 'needs_changes' | 'approved'; isSelect?: boolean; viewed?: boolean; updatedAt: number } = { updatedAt: Date.now() };
     if (args.status !== undefined) {
       if (!['awaiting_review', 'needs_changes', 'approved'].includes(args.status)) throw new Error('Unsupported review status');
       if (args.status === 'approved' && (asset.processingStatus !== 'ready' || !asset.currentVersionId)) throw new Error('Asset is not ready');
       patch.status = args.status as typeof patch.status;
     }
+    const versionId = args.versionId ?? asset.currentVersionId;
+    let ratingResult;
     if (args.rating !== undefined) {
-      if (!Number.isInteger(args.rating) || args.rating < 0 || args.rating > 5) throw new Error('Invalid rating');
-      patch.rating = args.rating;
+      if (!versionId) throw new Error('Version unavailable');
+      ratingResult = await writeVersionRating(ctx, asset._id, versionId, args.rating, args.expectedSourceRevision);
     }
     if (args.shortlisted !== undefined) patch.isSelect = args.shortlisted;
     if (args.viewed !== undefined) patch.viewed = args.viewed;
     await ctx.db.patch(asset._id, patch);
+    return ratingResult ?? { assetId: asset._id };
+  },
+});
+
+/** Bounded owner migration; repeat safely. Recovery records remain on each asset. */
+export const migrateVersionRatings = internalMutation({
+  args: { assetIds: v.array(v.id('videos')) },
+  handler: async (ctx, { assetIds }) => {
+    if (assetIds.length > 50) throw new Error('Too many assets');
+    for (const assetId of [...new Set(assetIds)]) {
+      const asset = await ctx.db.get(assetId);
+      if (!asset) throw new Error('Asset unavailable');
+      await ownedProject(ctx, asset.projectId, true);
+      await ensureVersionRatings(ctx, asset);
+      const versions = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', asset._id)).collect();
+      for (const version of versions) await refreshPublishedVersion(ctx, version._id);
+    }
+    return { migrated: [...new Set(assetIds)].length };
   },
 });
 

@@ -8,9 +8,12 @@
   import { CARD_FIELD_DEFINITIONS, type CardFieldId } from '$lib/cardFields';
   import { formatVersion } from '../../../convex/lib/shotCode';
   import VersionPicker, { type VersionOption } from './VersionPicker.svelte';
+  import type { VersionDelivery } from '$lib/portfolio-delivery';
 
   type Asset = ReviewAsset & AssetReview;
-  let { assets, activeId, checkedIds = [], appearance, view, onOpen, onCheck, busyIds = [], access = { kind: 'none' }, onReview, onDragStart, onDragEnd, onFixMisfiled, versionsFor, currentVersionFor, onSelectVersion }: {
+  let { assets, activeId, checkedIds = [], appearance, view, onOpen, onCheck, busyIds = [], access = { kind: 'none' }, onReview, onDragStart, onDragEnd, onFixMisfiled, versionsFor, currentVersionFor, onSelectVersion, deliveryFor, onDelivery }: {
+    deliveryFor?: (asset: Asset) => VersionDelivery;
+    onDelivery?: (asset: Asset, state: VersionDelivery) => void;
     /** Signed-in views: every take of an asset, the saved current take, and switching the displayed take. */
     versionsFor?: (assetId: string) => readonly VersionOption[];
     currentVersionFor?: (assetId: string) => string | undefined;
@@ -57,7 +60,7 @@
   style:--card-fit={appearance.fit === 'fit' ? 'contain' : 'cover'}
   style:--card-width={appearance.size === 'small' ? '130px' : appearance.size === 'large' ? '280px' : '190px'}>
   {#each assets as asset (asset.id)}
-    <article aria-busy={busyIds.includes(asset.id)} class="media-card" class:active-card={activeId === asset.id} class:checked-card={checkedIds.includes(asset.id)} class:misfiled-card={asset.misfiled}>
+    <article data-upload-asset-id={asset.id} aria-busy={busyIds.includes(asset.id)} class="media-card" class:active-card={activeId === asset.id} class:checked-card={checkedIds.includes(asset.id)} class:misfiled-card={asset.misfiled}>
       <button type="button" class="card-open" data-asset-id={asset.id} draggable={!!onDragStart && asset.status !== 'archived'} ondragstart={event => onDragStart?.(event, asset.id)} ondragend={onDragEnd} aria-label={`Open ${asset.name}`} aria-current={activeId === asset.id ? 'true' : undefined}
         onclick={event => (event.metaKey || event.ctrlKey || event.shiftKey) && onCheck ? onCheck(asset.id, event) : onOpen(asset.id, event)}>
         <div class="thumbnail">
@@ -77,6 +80,10 @@
           {:else}<span title={`${labels[field]}: ${fieldValue(asset, field)}`} aria-label={`${labels[field]}: ${fieldValue(asset, field)}`}>{fieldValue(asset, field)}</span>{/if}
         {/each}</div>{/if}
       </div>{/if}
+      {#if deliveryFor && asset.type === 'video' && asset.versionId}
+        {@const delivery = deliveryFor(asset)}
+        <div class="portfolio-state" aria-label={`Trailer Feed for ${asset.name}`}><span>{delivery.label}</span>{#if delivery.action && onDelivery}<button type="button" disabled={busyIds.includes(asset.id) || asset.status === 'archived' || (delivery.action === 'Sync' && asset.availability !== 'ready')} onclick={() => onDelivery?.(asset, delivery)}>{delivery.action}</button>{/if}</div>
+      {/if}
       {#if asset.misfiled}{#if onFixMisfiled}<button type="button" class="misfiled-badge" title="Dropped without a matching shot code. File it as a take or move it." onclick={() => onFixMisfiled(asset.id)}>Misfiled · File…</button>{:else}<span class="misfiled-badge">Misfiled</span>{/if}{/if}
       {#if onCheck}<button type="button" class="card-check" role="checkbox" aria-checked={checkedIds.includes(asset.id)} aria-label={`Select ${asset.name}`} title={`Select ${asset.name}`} onclick={event => onCheck(asset.id, event, true)}>
         {#if checkedIds.includes(asset.id)}<Check size={12}/>{/if}
@@ -86,6 +93,9 @@
 </div>
 
 <style>
+  .portfolio-state { display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 10px 8px;color:var(--muted);font-size:10px; }
+  .portfolio-state button { padding:2px 5px;border-radius:3px;min-height:24px;background:var(--raised);color:var(--ink);font:inherit; }
+  .portfolio-state button:focus-visible { outline:1px solid var(--accent);outline-offset:2px; }
   .media-card { position: relative; }
   .card-open { display: block; width: 100%; padding: 0; color: inherit; background: transparent; text-align: left; }
   .list-layout .media-card { display: flex; align-items: center; }

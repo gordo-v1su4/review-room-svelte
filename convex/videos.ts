@@ -8,6 +8,7 @@ import {
   getProjectForOwner,
 } from "./lib/access";
 import { reserveAssetNumber } from './lib/assetNumber';
+import { writeVersionRating } from './lib/versionRatings';
 
 const statusValidator = v.union(
   v.literal("not_started"),
@@ -229,13 +230,14 @@ export const markViewed = mutation({
 });
 
 export const setRating = mutation({
-  args: { videoId: v.id("videos"), rating: v.number() },
+  args: { videoId: v.id("videos"), rating: v.number(), versionId: v.optional(v.id('assetVersions')), expectedSourceRevision: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    const rating = Math.max(0, Math.min(5, Math.round(args.rating)));
     const video = await ctx.db.get(args.videoId);
     if (!video) throw new Error("Video not found");
     await getProjectForAdmin(ctx, video.projectId);
-    await ctx.db.patch(args.videoId, { rating, updatedAt: Date.now() });
+    const versionId = args.versionId ?? video.currentVersionId;
+    if (!versionId) throw new Error('Version unavailable');
+    return await writeVersionRating(ctx, video._id, versionId, args.rating, args.expectedSourceRevision);
   },
 });
 

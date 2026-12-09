@@ -4,6 +4,7 @@ import { codeFromFilename } from './shotCode';
 import { isLockedFolder } from './folderLock';
 import { keepLegacyVersionFilenames, versionFilename } from './versionFilename';
 import { findAssetByCode } from './personalCommands';
+import { ensureVersionRatings, versionFeedback } from './versionRatings';
 
 /**
  * A hand-dropped file in a locked folder is a take of the shot whose code its filename carries,
@@ -32,11 +33,15 @@ export async function fileAsTake(ctx: MutationCtx, ownerId: Id<'appUsers'>, asse
   if (!shot || shot._id === stray._id || shot.projectId !== stray.projectId || shot.misfiled || shot.status === 'archived') throw new Error('Shot unavailable');
   if (shot.mimeType.startsWith('video/') !== stray.mimeType.startsWith('video/')) throw new Error('Upload class does not match the existing asset');
   if (await ctx.db.query('publications').withIndex('by_asset', q => q.eq('assetId', stray._id)).first()) throw new Error('Unpublish the misfiled item first');
+  await ensureVersionRatings(ctx, shot);
+  await ensureVersionRatings(ctx, stray);
   const existing = await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', shot._id)).collect();
   const moving = (await ctx.db.query('assetVersions').withIndex('by_asset', q => q.eq('assetId', stray._id)).collect()).sort((a, b) => a.version - b.version);
+  const current = moving.find(version => version._id === stray.currentVersionId);
+  if (stray.currentVersionId && !current) throw new Error('Version unavailable');
   let next = Math.max(0, ...existing.map(version => version.version));
   await keepLegacyVersionFilenames(ctx, shot);
-  for (const version of moving) await ctx.db.patch(version._id, { assetId: shot._id, version: ++next, originalFilename: versionFilename(version, stray), updatedAt: Date.now() });
+  for (const version of moving) await ctx.db.patch(version._id, { assetId: shot._id, version: ++next, originalFilename: versionFilename(version, stray), rating: versionFeedback(stray, version).rating, updatedAt: Date.now() });
   for (const job of await ctx.db.query('mediaJobs').withIndex('by_asset', q => q.eq('assetId', stray._id)).collect()) await ctx.db.patch(job._id, { assetId: shot._id });
   for (const comment of await ctx.db.query('comments').withIndex('by_video', q => q.eq('videoId', stray._id)).collect()) {
     await ctx.db.patch(comment._id, { videoId: shot._id });
@@ -49,12 +54,15 @@ export async function fileAsTake(ctx: MutationCtx, ownerId: Id<'appUsers'>, asse
   // The fixed take becomes the current version, exactly as a correctly named drop would have.
   await ctx.db.patch(shot._id, {
     ...(newest && stray.currentVersionId ? { currentVersionId: stray.currentVersionId, storageKey: stray.storageKey, thumbnailKey: stray.thumbnailKey, spriteKey: stray.spriteKey,
+      rating: current ? versionFeedback(stray, current).rating : 0,
       mimeType: stray.mimeType, sizeBytes: stray.sizeBytes, durationSec: stray.durationSec, width: stray.width, height: stray.height, processingStatus: stray.processingStatus, originalFilename: stray.originalFilename } : {}),
     commentCount: shot.commentCount + stray.commentCount, updatedAt: now, versionsUpdatedAt: now,
   });
   await ctx.db.delete(stray._id);
-  await ctx.db.insert('removedAssets', { projectId: stray.projectId, assetId: stray._id, folderId: stray.folderId, mergedIntoAssetId: shot._id, reason: 'filed_as_take', removedAt: now });
-  return { assetId: shot._id, versionIds: moving.map(version => version._id) };
+  const legacyRating = stray.legacyRating ?? { rating: stray.rating, versionId: stray.currentVersionId, capturedAt: now };
+  await ctx.db.insert('removedAssets', { projectId: stray.projectId, assetId: stray._id, folderId: stray.folderId, mergedIntoAssetId: shot._id, reason: 'filed_as_take', removedAt: now,
+    legacyRating });
+  return { assetId: shot._id, versionIds: moving.map(version => version._id), legacyRating };
 }
 
 /** Fix-up: move a misfiled item to another folder; there it is matched by filename again. */

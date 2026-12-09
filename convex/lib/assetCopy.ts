@@ -3,6 +3,7 @@ import type { Id } from '../_generated/dataModel';
 import { reserveAssetNumber } from './assetNumber';
 import { isLockedFolder } from './folderLock';
 import { versionDimensions } from './seriesAssets';
+import { versionFeedback } from './versionRatings';
 import { versionFilename } from './versionFilename';
 
 /**
@@ -29,7 +30,7 @@ export type CopySource = { assetId: Id<'videos'>; versionId?: Id<'assetVersions'
 /**
  * Copy assets (their current version, or a chosen version) into an ordinary folder for Trailer Feed submission.
  * Each copy is a new asset pointing at the same stored original, poster and sprite; it keeps its code and
- * creative metadata and records where it came from. Review state and comments start fresh.
+ * creative metadata, exact-take rating and provenance. Workflow status and comments start fresh.
  */
 export async function copyAssetsToFolder(ctx: MutationCtx, ownerId: Id<'appUsers'>, projectId: Id<'projects'>, folderId: Id<'projectFolders'> | undefined, sources: CopySource[]) {
   const project = await ctx.db.get(projectId);
@@ -48,16 +49,17 @@ export async function copyAssetsToFolder(ctx: MutationCtx, ownerId: Id<'appUsers
     if (version.processingState !== 'ready') throw new Error('Wait for processing to finish before copying');
     const job = await ctx.db.query('mediaJobs').withIndex('by_version', q => q.eq('versionId', version._id)).unique();
     const number = await reserveAssetNumber(ctx, project.createdBy);
+    const { rating } = versionFeedback(asset, version);
     const copyId = await ctx.db.insert('videos', {
       projectId, folderId, assetClass: asset.assetClass, assetNumber: number, assetCode: asset.assetCode, title: asset.title,
       originalFilename: versionFilename(version, asset), storageKey: version.originalKey, thumbnailKey: job?.thumbnailKey ?? version.posterKey, spriteKey: job?.spriteKey,
       mimeType: version.mimeType, sizeBytes: version.sizeBytes, ...versionDimensions(version, job?.status === 'ready' ? job : null),
-      status: 'awaiting_review', viewed: false, rating: 0, isSelect: false, commentCount: 0, tags: [...asset.tags], downloadEnabled: false,
+      status: 'awaiting_review', viewed: false, rating, isSelect: false, commentCount: 0, tags: [...asset.tags], downloadEnabled: false,
       order: number, uploadedBy: ownerId, uploadedAt: now, updatedAt: now, processingStatus: 'ready',
       copiedFromAssetId: asset._id, copiedFromVersionId: version._id, copiedAt: now,
     });
     const copyVersion = await ctx.db.insert('assetVersions', {
-      assetId: copyId, version: version.version, originalKey: version.originalKey, originalFilename: versionFilename(version, asset), posterKey: version.posterKey, mimeType: version.mimeType,
+      assetId: copyId, version: version.version, rating, sourceRevision: 0, originalKey: version.originalKey, originalFilename: versionFilename(version, asset), posterKey: version.posterKey, mimeType: version.mimeType,
       sizeBytes: version.sizeBytes, etag: version.etag, processingState: 'ready', updatedAt: now,
       ...versionDimensions(version, job?.status === 'ready' ? job : null),
       ...(version.creativeMetadata ? { creativeMetadata: version.creativeMetadata, metadataUpdatedAt: now } : {}), createdAt: now,

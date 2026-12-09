@@ -1,10 +1,13 @@
 <script lang="ts">
   import PhoneSelect from './PhoneSelect.svelte';
+  import ShowDesignation from './ShowDesignation.svelte';
   import { Dialog, DropdownMenu } from 'bits-ui';
   import { ArrowUpRight, Copy, FolderInput, FolderPlus, Image, Lock, MoreHorizontal, Pencil, Trash2, X } from 'lucide-svelte';
   import { folderLink } from '../../../convex/lib/folderLock';
 
-  let { folders, folderLabels, onMoveFolder, onCopy, activeFolderId, canManage = false, selectedCount = 0, coverUrl, hasCustomCover = false, persistent = false, onCreate, onRename, onRemove, onMove, onCover }: {
+  let { folders, folderLabels, shows = [], onMoveFolder, onCopy, onSendTo, activeFolderId, canManage = false, selectedCount = 0, coverUrl, hasCustomCover = false, persistent = false, onCreate, onRename, onRemove, onMove, onCover }: {
+    shows?: readonly { id: string; title: string; abbreviation: string }[];
+    onSendTo?: () => void;
     folders: readonly { id: string; title: string; parentFolderId?: string; locked?: boolean; externalUrl?: string }[];
     folderLabels?: readonly { id: string; title: string }[];
     onMoveFolder?: (folderId: string, parentFolderId: string | null) => void | Promise<void>;
@@ -16,7 +19,7 @@
     selectedCount?: number;
     coverUrl?: string;
     hasCustomCover?: boolean;
-    onCreate: (title: string) => void | Promise<void>;
+    onCreate: (title: string, designation?: string) => void | Promise<void>;
     onRename: (folderId: string, title: string) => void | Promise<void>;
     onRemove: (folderId: string, disposition: 'move_to_root' | 'archive_assets') => void | Promise<void>;
     onMove: (folderId: string | null) => void | Promise<void>;
@@ -29,6 +32,7 @@
   let folderId = $state<string | null>(null);
   let folderTitle = $state('');
   let name = $state('');
+  let designation = $state('');
   let destination = $state('');
   let disposition = $state<'move_to_root' | 'archive_assets'>('move_to_root');
   let error = $state('');
@@ -67,6 +71,7 @@
     folderId = activeFolder?.id ?? null;
     folderTitle = activeFolder?.title ?? '';
     name = next === 'rename' ? folderTitle : '';
+    designation = '';
     destination = next === 'move-folder' ? activeFolder?.parentFolderId ?? '' : ''; disposition = 'move_to_root'; error = ''; menuOpen = false; open = true;
   }
   async function updateCover(file: File | null) {
@@ -101,7 +106,7 @@
       if (operation === 'create' || operation === 'rename') {
         const value = name.trim();
         if (!value) { error = 'Enter a folder name.'; return; }
-        if (operation === 'create') await onCreate(value);
+        if (operation === 'create') await onCreate(value, designation);
         else if (folderId) await onRename(folderId, value);
         else throw new Error('This folder is no longer available.');
       } else if (operation === 'remove') {
@@ -130,6 +135,7 @@
         <DropdownMenu.Portal><DropdownMenu.Content class="folder-menu" sideOffset={6} align="end" onCloseAutoFocus={event => { if (open) event.preventDefault(); }}>
           {#if activeLocked}<p class="folder-menu-note"><Lock size={12}/><span>{lockedNote}{#if activeLink} Open it there to change it.{/if}</span></p>{/if}
           {#if activeLink}<DropdownMenu.Item class="folder-menu-item folder-menu-link">{#snippet child({ props })}<a {...props} href={activeLink.href} target="_blank" rel="noopener noreferrer" title={`Opens ${activeLink.host} in a new tab`}><ArrowUpRight size={13}/>Open in Creative Studio Pro</a>{/snippet}</DropdownMenu.Item>{/if}
+          {#if onSendTo}<DropdownMenu.Item class="folder-menu-item" onSelect={onSendTo}><ArrowUpRight size={13}/>Send to</DropdownMenu.Item>{/if}
           <DropdownMenu.Item class="folder-menu-item" disabled={activeLocked} onSelect={() => begin('rename')}><Pencil size={13}/>Rename folder</DropdownMenu.Item>
           {#if onMoveFolder}<DropdownMenu.Item class="folder-menu-item" disabled={activeLocked} onSelect={() => begin('move-folder')}><FolderInput size={13}/>Move folder</DropdownMenu.Item>{/if}
           {#if onCover}<DropdownMenu.Item class="folder-menu-item" onSelect={() => begin('cover')}><Image size={13}/>Folder cover</DropdownMenu.Item>{/if}
@@ -162,6 +168,7 @@
         <form onsubmit={submit} aria-busy={submitBusy}>
         {#if operation === 'create' || operation === 'rename'}
           <label class="folder-field">Folder name<input aria-label="Folder name" bind:value={name} placeholder="Folder name" maxlength="100" required/></label>
+          {#if operation === 'create'}<ShowDesignation bind:value={designation} {shows}/>{/if}
         {:else if operation === 'move' || operation === 'move-folder'}
           <label class="folder-field">Destination<PhoneSelect label="Folder destination" bind:value={destination} items={[{value:"",label:"Project root"},...destinations.map(folder => ({value:folder.id,label:folder.title}))]}/></label>
         {:else}

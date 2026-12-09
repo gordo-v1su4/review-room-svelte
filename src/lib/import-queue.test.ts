@@ -18,6 +18,24 @@ function asset(file: File): LocalAsset {
 }
 
 describe('local import queue', () => {
+  test('versions of one card commit in the confirmed file order while unrelated assets retain concurrency', async () => {
+    const pending: ReturnType<typeof deferred<LocalAsset>>[] = [];
+    const started: string[] = [];
+    const committed: string[] = [];
+    const queue = createImportQueue({ concurrency: 2, prepare: file => { started.push(file.name); const work = deferred<LocalAsset>(); pending.push(work); return work.promise; }, commit: value => { committed.push(value.sourceFile.name); }, release: () => {}, onChange: () => {} });
+    const first = request('first.mp4'), second = request('second.mp4');
+    first.target.assetId = second.target.assetId = 'same-card';
+    const unrelated = request('unrelated.mp4');
+    queue.enqueue([first, second, unrelated]);
+    expect(started).toEqual(['first.mp4', 'unrelated.mp4']);
+    pending[0].resolve(asset(first.file));
+    await settle();
+    expect(started).toEqual(['first.mp4', 'unrelated.mp4', 'second.mp4']);
+    pending[2].resolve(asset(second.file));
+    await settle();
+    expect(committed).toEqual(['first.mp4', 'second.mp4']);
+    queue.dispose();
+  });
   test('unrelated upload progress cannot resurrect dismissed failures or retired completions', async () => {
     let now = Date.now();
     const feed = createActivityFeed(() => now);
