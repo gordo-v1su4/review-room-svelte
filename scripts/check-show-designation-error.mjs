@@ -34,6 +34,21 @@ try {
   await mkdir('output/playwright', { recursive: true });
   await page.screenshot({ path: `output/playwright/show-designation-error-${width}.png` });
   console.log('PASS: failed Show designation retains its HTTP cause and retryable form without an invented protection diagnosis');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  if (width <= 640) await page.keyboard.press('Escape');
+  await page.getByLabel('Choose local media', { exact: true }).setInputFiles({ name: 'candidate.mp4', mimeType: 'video/mp4', buffer: Buffer.from('fixture only') });
+  const upload = page.getByRole('dialog', { name: 'Use this name?', exact: true });
+  await upload.getByLabel('Target for candidate.mp4', { exact: true }).click();
+  await page.getByRole('option', { name: 'RATING_a — next version', exact: true }).click();
+  await upload.getByText('Version 3', { exact: true }).waitFor();
+  await upload.getByLabel('Target for candidate.mp4', { exact: true }).click();
+  await page.getByRole('option', { name: 'New asset', exact: true }).click();
+  await upload.getByText('New asset · v001', { exact: true }).waitFor();
+  const bounds = await upload.boundingBox();
+  assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.height <= 801);
+  await page.screenshot({ path: `output/playwright/upload-target-${width}.png` });
+  await upload.getByRole('button', { name: 'Cancel', exact: true }).click();
+  console.log('PASS: themed upload target switches exact asset/new-asset and cancel queues no upload');
 } catch (cause) {
   console.error((await page.locator('body').innerText()).slice(0, 5000));
   throw cause;

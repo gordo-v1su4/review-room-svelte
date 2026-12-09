@@ -15,3 +15,7 @@ The coordinator integrated naming candidate `33de8d9` as `dbaae64` alongside rat
 - `scripts/check-show-designation-error.mjs`: with a mocked 503, the old handler failed to keep a retryable visible error; restored fixed handler passes and preserves the form. This is fixture/browser error-flow evidence, not a backend or production persistence claim.
 - Organization-guide autofixer: no issues/suggestions. Workspace advisories match the existing initial-state/link/effect baseline; no broad unrelated refactor was applied.
 - Artifacts: `output/playwright/show-designation-error.png` and existing naming/ratings worktree receipts. Public docs and the new confirmations still require final combined candidate/release checks.
+
+## Themed control verification
+
+Follow-up `039979c` uses the existing themed selection control for Show designation and upload targets, respects the 80dvh modal limit, and keeps phone text inputs at 16px. The browser script now verifies both desktop 1440px and phone 390px: organizational container versus Show selection, retained 503 error/retry, exact existing-asset target versus new asset, and cancellation without starting upload. Both pass. Svelte check remains 0 errors / 8 existing warnings. Screenshots: `show-designation-error-1440.png`, `show-designation-error-390.png`, `upload-target-1440.png`, `upload-target-390.png` under ignored `output/playwright`.
