@@ -1,6 +1,7 @@
 import { purgeDependencyBatch } from './lib/archivePurge';
 import { sourceDeleted } from './destinationRemovals';
 import { parseVersionMetadata, writeVersionMetadata } from './lib/versionMetadata';
+import { ensureVersionRatings, versionFeedback, writeVersionRating } from './lib/versionRatings';
 import { importedMediaMetadata } from './lib/sourceImport';
 import { v, ConvexError } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -76,7 +77,9 @@ export const snapshot = internalQuery({
         importedMetadata.push(...importedMediaMetadata(record.sourceDocumentsJson, record.mediaMappingsJson));
       }
     }
-    return { projects, folders, connectedFolderIds, assets, versions, mediaJobs, comments, publications, showcases, links, importedMetadata, projectIds: Array.from(projectIds) };
+    const feedbackVersions: (Doc<'assetVersions'> & { source_revision?: number })[] = versions.map(version => ({ ...version,
+      ...versionFeedback(assets.find(asset => asset._id === version.assetId)!, version) }));
+    return { projects, folders, connectedFolderIds, assets, versions: feedbackVersions, mediaJobs, comments, publications, showcases, links, importedMetadata, projectIds: Array.from(projectIds) };
   },
 });
 
@@ -101,11 +104,13 @@ async function processingOf(ctx: Ctx, asset: Doc<'videos'>) {
 
 /** One take as the workspace lists it. Exposes no storage keys. */
 async function versionDetailsOf(ctx: Ctx, version: Doc<'assetVersions'>) {
+  const asset = await ctx.db.get(version.assetId);
+  if (!asset) throw new Error('Asset unavailable');
   const job = await ctx.db.query("mediaJobs").withIndex("by_version", q => q.eq("versionId", version._id)).unique();
   return { id: version._id, assetId: version.assetId, version: version.version,
     processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: !!(job?.status === "ready" && job.spriteKey),
     sizeBytes: version.sizeBytes, mimeType: version.mimeType, excluded: !!version.excluded,
-    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null };
+    metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null, ...versionFeedback(asset, version) };
 }
 
 // Observation exposes no storage keys, credentials or review-link tokens.
@@ -491,24 +496,42 @@ export const versionDetails = internalQuery({
 export const updateAssetReview = internalMutation({
   args: { assetId: v.id('videos'), status: v.optional(v.string()),
     rating: v.optional(v.number()), shortlisted: v.optional(v.boolean()),
-    viewed: v.optional(v.boolean()) },
+    viewed: v.optional(v.boolean()), versionId: v.optional(v.id('assetVersions')), expectedSourceRevision: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
     if (!asset) throw new Error('Asset unavailable');
     await ownedProject(ctx, asset.projectId);
-    const patch: { status?: 'awaiting_review' | 'needs_changes' | 'approved'; rating?: number; isSelect?: boolean; viewed?: boolean; updatedAt: number } = { updatedAt: Date.now() };
+    const patch: { status?: 'awaiting_review' | 'needs_changes' | 'approved'; isSelect?: boolean; viewed?: boolean; updatedAt: number } = { updatedAt: Date.now() };
     if (args.status !== undefined) {
       if (!['awaiting_review', 'needs_changes', 'approved'].includes(args.status)) throw new Error('Unsupported review status');
       if (args.status === 'approved' && (asset.processingStatus !== 'ready' || !asset.currentVersionId)) throw new Error('Asset is not ready');
       patch.status = args.status as typeof patch.status;
     }
+    const versionId = args.versionId ?? asset.currentVersionId;
+    let ratingResult;
     if (args.rating !== undefined) {
-      if (!Number.isInteger(args.rating) || args.rating < 0 || args.rating > 5) throw new Error('Invalid rating');
-      patch.rating = args.rating;
+      if (!versionId) throw new Error('Version unavailable');
+      ratingResult = await writeVersionRating(ctx, asset._id, versionId, args.rating, args.expectedSourceRevision);
     }
     if (args.shortlisted !== undefined) patch.isSelect = args.shortlisted;
     if (args.viewed !== undefined) patch.viewed = args.viewed;
     await ctx.db.patch(asset._id, patch);
+    return ratingResult ?? { assetId: asset._id };
+  },
+});
+
+/** Bounded owner migration; repeat safely. Recovery records remain on each asset. */
+export const migrateVersionRatings = internalMutation({
+  args: { assetIds: v.array(v.id('videos')) },
+  handler: async (ctx, { assetIds }) => {
+    if (assetIds.length > 50) throw new Error('Too many assets');
+    for (const assetId of [...new Set(assetIds)]) {
+      const asset = await ctx.db.get(assetId);
+      if (!asset) throw new Error('Asset unavailable');
+      await ownedProject(ctx, asset.projectId, true);
+      await ensureVersionRatings(ctx, asset);
+    }
+    return { migrated: [...new Set(assetIds)].length };
   },
 });
 

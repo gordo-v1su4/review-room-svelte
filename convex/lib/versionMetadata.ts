@@ -102,7 +102,8 @@ export async function writeVersionMetadata(ctx: MutationCtx, ownerId: Id<'appUse
     if (!reference || !image || image.projectId !== project._id || !still) throw new ConvexError({ code: 'IMAGE_REFERENCE_UNAVAILABLE', message: 'Image reference unavailable' });
   }
   const updatedAt = Math.max(Date.now(), (version.metadataUpdatedAt ?? 0) + 1);
-  await ctx.db.patch(versionId, { creativeMetadata: { ...metadata, ...(customFields ? { customFields } : {}), referenceImageVersionIds: [...new Set(metadata.referenceImageVersionIds)] }, metadataUpdatedAt: updatedAt });
+  const sourceRevision = (version.sourceRevision ?? 0) + 1;
+  await ctx.db.patch(versionId, { sourceRevision, creativeMetadata: { ...metadata, ...(customFields ? { customFields } : {}), referenceImageVersionIds: [...new Set(metadata.referenceImageVersionIds)] }, metadataUpdatedAt: updatedAt });
   await ctx.db.patch(asset._id, { updatedAt: Date.now(), versionsUpdatedAt: updatedAt });
-  return { updatedAt };
+  return { updatedAt, source_revision: sourceRevision };
 }

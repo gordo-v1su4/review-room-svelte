@@ -152,7 +152,7 @@
   let navCollapsed = $state(false);
   let projectDialog = $state(false), projectName = $state('');
   let identityDialogOpen = $state(false);
-  const allAssets = $derived(media.map(asset => ({ ...asset, ...session.assets[asset.id], ...organization.placements[asset.id], status: organization.placements[asset.id]?.archived ? 'archived' as VideoStatus : session.assets[asset.id].status, folderName: organization.folders.find(folder => folder.id === organization.placements[asset.id]?.folderId)?.title, commentsCount: session.assets[asset.id]?.comments.length ?? 0 })));
+  const allAssets = $derived(media.map(asset => ({ ...asset, ...session.assets[asset.id], ...organization.placements[asset.id], rating: knownVersions.find(version => version.id === asset.versionId && version.assetId === asset.id)?.rating ?? session.assets[asset.id]?.rating ?? 0, status: organization.placements[asset.id]?.archived ? 'archived' as VideoStatus : session.assets[asset.id].status, folderName: organization.folders.find(folder => folder.id === organization.placements[asset.id]?.folderId)?.title, commentsCount: session.assets[asset.id]?.comments.length ?? 0 })));
   const assets = $derived(projects.find(item => item.id === projectId)?.archived ? [] : allAssets.filter(asset => asset.projectId === projectId && (Boolean(asset.archived) === archived || (!archived && filters.statuses.includes('archived')))));
   const project = $derived(projects.find(item => item.id === projectId)!);
   const inbox = $derived(feedbackDigests(activeProjects, allAssets, { isAdmin: folderAccess.isAdmin, projectIds: folderAccess.editableProjectIds }));
@@ -164,6 +164,25 @@
   }));
   const activeId = $derived(session.activeAssetId);
   function review(action: ReviewAction) {
+    if (live && action.type === 'rate') {
+      const versionId = media.find(asset => asset.id === action.assetId)?.versionId;
+      const version = knownVersions.find(version => version.id === versionId && version.assetId === action.assetId);
+      if (!version || ratingSaves.has(version.id)) return;
+      // Capture identity and revision now, including each checked card in a multi-select action.
+      const body = { assetId: action.assetId, versionId: version.id, rating: action.rating, expectedSourceRevision: version.source_revision ?? 0 };
+      ratingSaves.add(version.id);
+      void fetch('/api/owner-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+        .then(async response => {
+          if (!response.ok) throw new Error(await response.text());
+          const saved = await response.json();
+          if (saved.versionId !== version.id) throw new Error('Rating response changed take');
+          knownVersions = knownVersions.map(item => item.id === saved.versionId && (item.source_revision ?? 0) <= saved.source_revision ? { ...item, rating: saved.rating, source_revision: saved.source_revision } : item);
+          liveReads.wrote();
+        })
+        .catch(cause => { feedback = `Rating was not saved: ${String(cause)}`; void refreshVersion(version.id); })
+        .finally(() => ratingSaves.delete(version.id));
+      return;
+    }
     if (live && action.type === 'toggle-comment-complete') {
       void fetch(`/api/owner-comment/${action.commentId}/complete`, { method: 'POST' })
         .then(async response => { if (!response.ok) throw new Error(await response.text()); session = transitionReviewSession(session, action, localAccess); })
@@ -173,7 +192,6 @@
     if (live && 'assetId' in action && action.assetId && ['status', 'rate', 'shortlist', 'mark-viewed'].includes(action.type)) {
       const body = { assetId: action.assetId,
         ...(action.type === 'status' ? { status: action.status } : {}),
-        ...(action.type === 'rate' ? { rating: action.rating } : {}),
         ...(action.type === 'shortlist' ? { shortlisted: action.shortlisted } : {}),
         ...(action.type === 'mark-viewed' ? { viewed: true } : {}) };
       void fetch('/api/owner-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -304,11 +322,12 @@
     }
     media = media.map(asset => asset.id === id ? { ...asset, ...fields } : asset);
   }
-  type VersionDetails = { id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean; sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null };
+  type VersionDetails = { id: string; assetId: string; version: number; processingState: string; hasPoster: boolean; hasSprite?: boolean; sizeBytes: number; mimeType: string; excluded: boolean; metadata: unknown; metadataUpdatedAt: number | null; rating?: number; source_revision?: number };
   function metadataForVersion(version: Pick<VersionDetails, 'id' | 'assetId' | 'metadata'>) {
     return displayVersionMetadata(version.metadata, importedMetadata, version.assetId, version.id, knownVersions);
   }
   let knownVersions = $state.raw<VersionDetails[]>([]);
+  const ratingSaves = new Set<string>();
   let selectedVersions = $state<Record<string, string>>({});
   const destinationSelection = $derived((checked.ids.length ? checked.ids : active ? [active.id] : []).map(id => selectedVersions[id] && selectedVersions[id] !== "__current__" ? selectedVersions[id] : allAssets.find(asset => asset.id === id)?.versionId).filter((id):id is string => !!id));
   const versionDrafts = new Map<string, { assetId: string; metadata: ReviewAsset['metadata']; metadataUpdatedAt: number | null }>();
@@ -458,7 +477,7 @@
       versionReads.get(versionId)?.abort(); versionReads.delete(versionId);
       versionDrafts.delete(versionId);
       liveReads.wrote();
-      knownVersions = knownVersions.map(item => item.id === versionId ? { ...item, metadata, metadataUpdatedAt: result.updatedAt } : item);
+      knownVersions = knownVersions.map(item => item.id === versionId ? { ...item, metadata, metadataUpdatedAt: result.updatedAt, source_revision: result.source_revision ?? item.source_revision } : item);
       media = media.map(item => item.id === id && item.versionId === versionId ? { ...item, metadataUpdatedAt: result.updatedAt } : item);
       metadataSaves[versionId] = { busy: false, message: 'Saved' };
     } catch (cause) {
@@ -1091,7 +1110,8 @@
     if (data.snapshot) {
       knownVersions = data.snapshot.versions.map(version => ({ id: version._id, assetId: version.assetId, version: version.version,
         processingState: version.processingState, hasPoster: !!version.posterKey, hasSprite: data.snapshot?.mediaJobs.some(job => job.versionId === version._id && job.status === "ready" && !!job.spriteKey), sizeBytes: version.sizeBytes,
-        mimeType: version.mimeType, excluded: !!version.excluded, metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null }));
+        mimeType: version.mimeType, excluded: !!version.excluded, metadata: version.creativeMetadata ?? null, metadataUpdatedAt: version.metadataUpdatedAt ?? null,
+        rating: version.rating, source_revision: version.source_revision }));
       processing = data.snapshot.assets.map(item => {
         const job = data.snapshot.mediaJobs.find(job => job.assetId === item._id && job.versionId === item.currentVersionId);
         const version = data.snapshot.versions.find(version => version._id === item.currentVersionId);

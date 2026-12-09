@@ -8,6 +8,7 @@ import { disposeFolder } from './lib/folderTree';
 import { assertFolderLinkable, requireFolderLink } from './lib/folderLock';
 import { changesSince, setCurrentAssetVersion, setVersionExclusion } from './lib/seriesAssets';
 import { parseVersionMetadata, writeVersionMetadata } from './lib/versionMetadata';
+import { versionFeedback } from './lib/versionRatings';
 import { internal } from './_generated/api';
 
 const actions = ['projects:create', 'projects:edit', 'folders:write', 'media:upload', 'media:read'] as const;
@@ -148,7 +149,7 @@ export const versionMetadata = internalMutation({
     if (!version || !asset || !project || project.archived || project.createdBy !== credential.createdBy) throw new Error('Version unavailable');
     return { versionId, assetId: asset._id, projectId: project._id, version: version.version,
       metadata: version.creativeMetadata ?? { model: '', prompt: '', sourceLabel: '', referenceImageVersionIds: [] },
-      updatedAt: version.metadataUpdatedAt ?? null };
+      updatedAt: version.metadataUpdatedAt ?? null, ...versionFeedback(asset, version) };
   },
 });
 

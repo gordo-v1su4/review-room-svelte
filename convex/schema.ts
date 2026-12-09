@@ -145,6 +145,8 @@ const applicationTables = {
     folderId: v.optional(v.id("projectFolders")),
     mergedIntoAssetId: v.optional(v.id("videos")),
     reason: v.literal("filed_as_take"),
+    // Preserve recovery provenance if the original card was merged into another asset.
+    legacyRating: v.optional(v.object({ rating: v.number(), versionId: v.optional(v.id('assetVersions')), capturedAt: v.number() })),
     removedAt: v.number(),
   }).index("by_project_removed", ["projectId", "removedAt"]),
 
@@ -198,6 +200,8 @@ const applicationTables = {
     status,
     viewed: v.boolean(),
     rating: v.number(),
+    // Recovery record for the approved current-take-only migration. Never overwrite it.
+    legacyRating: v.optional(v.object({ rating: v.number(), versionId: v.optional(v.id('assetVersions')), capturedAt: v.number() })),
     isSelect: v.boolean(),
     commentCount: v.number(),
     tags: v.array(v.string()),
@@ -293,6 +297,8 @@ const applicationTables = {
   assetVersions: defineTable({
     assetId: v.id("videos"),
     version: v.number(),
+    rating: v.optional(v.number()),
+    sourceRevision: v.optional(v.number()),
     originalKey: v.string(),
     posterKey: v.optional(v.string()),
     mimeType: v.string(),

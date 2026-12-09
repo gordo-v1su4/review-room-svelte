@@ -10,7 +10,7 @@ export const POST: RequestHandler = async ({ params, cookies, request, url }) =>
   try {
     switch (body.action) {
       case 'viewed': await db().mutation(review.clientMarkViewed, scope); break;
-      case 'rating': await db().mutation(review.clientSetRating, { ...scope, rating: body.rating }); break;
+      case 'rating': await db().mutation(review.clientSetRating, { ...scope, rating: body.rating, versionId: body.versionId, expectedSourceRevision: body.expectedSourceRevision }); break;
       case 'shortlist': await db().mutation(review.clientToggleSelect, scope); break;
       case 'status': await db().mutation(review.clientSetStatus, { ...scope, status: body.status }); break;
       case 'annotations': await db().mutation(review.clientSaveAnnotations, { ...scope, strokes: body.strokes }); break;

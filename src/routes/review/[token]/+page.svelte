@@ -26,7 +26,9 @@
   async function update(action: string, values: Record<string, unknown> = {}) {
     if (!selected || busy) return;
     busy = true; message = '';
-    try { await mutate(action, selected.id, values); } catch (cause) { message = cause instanceof Error ? cause.message : 'Could not save.'; }
+    const assetId = selected.id;
+    const captured = action === 'rating' ? { ...values, versionId: selected.versionId, expectedSourceRevision: selected.source_revision } : values;
+    try { await mutate(action, assetId, captured); } catch (cause) { message = cause instanceof Error ? cause.message : 'Could not save.'; }
     finally { busy = false; }
   }
   function draft() {

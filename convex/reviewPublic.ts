@@ -5,6 +5,7 @@ import type { ApiFromModules, FunctionReturnType } from 'convex/server';
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { digest, getReviewLink, getReviewerSession } from "./lib/reviewAccess";
+import { versionFeedback, writeVersionRating } from './lib/versionRatings';
 
 const annotationToolValidator = v.optional(
   v.union(
@@ -47,20 +48,23 @@ export const videosByToken = internalQuery({
       .query("videos")
       .withIndex("by_project", (q) => q.eq("projectId", link.projectId))
       .collect();
-    return videos
+    return await Promise.all(videos
       .filter((video) => video.status !== "archived" && video.processingStatus === "ready")
       .sort((a, b) => a.order - b.order)
-      .map((video) => ({
+      .map(async (video) => {
+        const version = video.currentVersionId ? await ctx.db.get(video.currentVersionId) : null;
+        return {
         id: video._id, title: video.assetCode ?? video.title, assetCode: video.assetCode,
         versionId: video.currentVersionId,
         assetClass: video.assetClass, mimeType: video.mimeType, sizeBytes: video.sizeBytes,
-        status: video.status, viewed: video.viewed, rating: video.rating,
+        status: video.status, viewed: video.viewed,
+        ...(version ? versionFeedback(video, version) : { rating: 0, source_revision: 0 }),
         isSelect: video.isSelect, commentCount: video.commentCount,
         durationSec: video.durationSec, width: video.width, height: video.height,
         hasPoster: Boolean(video.thumbnailKey),
         order: video.order, downloadEnabled: link.canDownload && video.downloadEnabled,
         annotationStrokes: video.annotationStrokes,
-      }));
+      }; }));
   },
 });
 
@@ -126,15 +130,17 @@ export const clientMarkViewed = mutation({
 });
 
 export const clientSetRating = mutation({
-  args: { token: v.string(), accessKey: v.optional(v.string()), videoId: v.id("videos"), rating: v.number() },
+  args: { token: v.string(), accessKey: v.optional(v.string()), videoId: v.id("videos"), rating: v.number(),
+    versionId: v.optional(v.id('assetVersions')), expectedSourceRevision: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const link = (await getReviewLink(ctx, args.token, args.accessKey)).link;
     const video = await ctx.db.get(args.videoId);
     if (!video || video.projectId !== link.projectId || video.status === "archived" || video.processingStatus !== "ready") {
       throw new Error("Video not found");
     }
-    const rating = Math.max(0, Math.min(5, Math.round(args.rating)));
-    await ctx.db.patch(args.videoId, { rating, updatedAt: Date.now() });
+    const versionId = args.versionId ?? video.currentVersionId;
+    if (!versionId) throw new Error('Version unavailable');
+    return await writeVersionRating(ctx, video._id, versionId, args.rating, args.expectedSourceRevision);
   },
 });
 

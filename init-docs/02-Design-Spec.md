@@ -77,7 +77,7 @@ The second-most-important component after the card. Collapsible, integrated into
 
 **Planned version-drop and delivery controls:** dropping a file onto an existing card opens a confirmation naming the target asset and its next version; use wording that works for every production kind. Near the selected version, show a small labelled destination-state marker and an eligible Sync/Retry action using existing control and semantic-color tokens. Keep selection highlighting separate from delivery state. The product rules and outstanding choices are in PRD §6, Show naming, versions and destination delivery.
 
-**Planned version-specific stars:** selecting another version changes the rating shown by the card and review controls to that version's own rating. Editing those stars targets that selected take. See the planned rating rules and migration decision in PRD §6.
+**Version-specific stars:** selecting another version changes the rating shown by the card and review controls to that version's own rating. Editing those stars targets that selected take, including when a save finishes after the user switches versions. Multi-selected rating actions capture each checked card's displayed version. See rating rules and the approved migration in PRD §6.
 
 **States to design:** default · hover · selected · viewed · commented · approved · needs-changes · uploading · processing-thumbnail · error/missing.
 
