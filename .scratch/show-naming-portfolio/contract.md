@@ -15,7 +15,7 @@ Extend the existing Review Room external-version and metadata-refresh contract; 
 ## Additive shared fields
 
 - Add optional top-level `rating`: integer 0 through 5 for the exact source version; 0 is unrated. Old records/payloads without a rating remain compatible and use existing default selection.
-- Add optional top-level `source_revision`: non-negative integer, monotonically increasing per source version for shared metadata/rating edits. Registration and canonical refresh snapshot the rating and revision together. Legacy absent revisions retain old behavior; an explicitly ordered stale update cannot overwrite a newer one in the same consent generation.
+- Add optional top-level `source_revision`: non-negative integer, monotonically increasing per source version for externally visible shared snapshots. Shared metadata/rating edits advance it; explicit consent that adds reference images after an automatic filtered snapshot also advances it. Registration and canonical refresh snapshot the rating and revision together. Legacy absent revisions retain old behavior; an explicitly ordered stale update cannot overwrite a newer one in the same consent generation.
 - Continue the existing `metadata` structure. Use `intent: "refresh-source"` on the existing metadata-refresh operation for canonical updates; replace only source-owned shared fields, including intentional clears. Preserve legacy `refresh-empty` behavior for old callers. Keep existing operation IDs and consent generations for idempotency/lifetime; no new endpoint family is needed.
 - Private/raw import metadata and destination-owned presentation overrides are outside automatic source-field replacement.
 
@@ -23,6 +23,7 @@ Extend the existing Review Room external-version and metadata-refresh contract; 
 
 - Publish/resync requires explicit exact-version owner selection and consent. A rating change or new upload cannot publish a private version.
 - Source updates automatically refresh active published entries only. Stale generations/revisions cannot resurrect a deliberately removed/excluded version.
+- Preserve the existing explicit consent for newly linked reference-image versions. Automatic updates can reuse already-granted images; they do not silently grant a new image. Explicit additional-reference confirmation produces a newer canonical snapshot so it cannot be dropped as a same-revision replay. This retains the existing rule; the owner has not requested broader automatic image publication.
 - Exclusion immediately makes source access ineligible and delivers a durable target withdrawal. Record pending/retrying/confirmed delivery truthfully.
 - Restore clears exclusion; explicit Sync again reactivates the same mapping/number for the same target. It cannot append a new numbered duplicate.
 - If no eligible published versions remain, hide the target show tile while retaining Review Room source/history.

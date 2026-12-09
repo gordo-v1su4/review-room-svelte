@@ -1,6 +1,6 @@
 # Store and edit independent ratings for each asset version
 
-Status: In Progress
+Status: In review
 Tracker: https://github.com/gordo-v1su4/review-room-svelte/issues/42
 Umbrella: https://github.com/gordo-v1su4/review-room-svelte/issues/40
 Owner: /root/implement_ratings
@@ -16,3 +16,4 @@ None beyond the frozen shared contract and approved seams.
 
 - Tracker issue, labels and native blockers were read back at 2026-12-09T05:13:02.847Z.
 - Source/receiver candidate tests and browser evidence are distinct from production release acceptance.
+- Candidate aa4d92f integrated as 2120f05. Standards and Spec reviews each returned zero findings; integrated 368 tests and Svelte check passed. Issue remains open for combined acceptance.
