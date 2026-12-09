@@ -57,7 +57,7 @@
   import { createUploadIntake, type UploadAssetTarget, type UploadPreview } from '$lib/upload-intake';
   import UploadConfirmation from '$lib/components/UploadConfirmation.svelte';
   import ShowDesignation from '$lib/components/ShowDesignation.svelte';
-  import { allocateShowAbbreviation, proposeDeliverableCodes } from '../../convex/lib/showNaming';
+  import { allocateShowAbbreviation, proposeDeliverableCodes, wholeWorkContext } from '../../convex/lib/showNaming';
   import { prepareLocalImport } from '$lib/local-import';
   import ImportOptions from '$lib/components/ImportOptions.svelte';
   import FolderActions from '$lib/components/FolderActions.svelte';
@@ -157,11 +157,16 @@
   let projectDialog = $state(false), projectName = $state('');
   let projectDesignation = $state('');
   let shows = $state<{ id: string; title: string; abbreviation: string }[]>(untrack(() => data.snapshot?.shows?.map(show => ({ id: show._id, title: show.title, abbreviation: show.abbreviation })) ?? []));
-  let showIdentityOpen = $state(false), showDesignation = $state('new');
+  let showIdentityOpen = $state(false), showDesignation = $state('new'), showIdentityError = $state('');
   async function designateLocation(event: SubmitEvent) {
     event.preventDefault();
     if (!showDesignation) return;
-    if (live) { try { await ownerAction('designateLocation', { projectId, ...(activeFolderId ? { folderId: activeFolderId } : {}), ...(showDesignation !== 'new' ? { showId: showDesignation } : {}) }); } catch { feedback = 'Show identity was not changed. Managed/imported locations are protected; create a linked Show location instead.'; showIdentityOpen = false; } return; }
+    showIdentityError = '';
+    if (live) {
+      try { await ownerAction('designateLocation', { projectId, ...(activeFolderId ? { folderId: activeFolderId } : {}), ...(showDesignation !== 'new' ? { showId: showDesignation } : {}) }); }
+      catch (cause) { showIdentityError = `Show identity was not changed. ${cause instanceof Error ? cause.message.replace('designateLocation', 'the show identity') : 'Please retry.'}`; }
+      return;
+    }
     const showId = localShow(activeFolder?.title ?? project.name, showDesignation);
     if (activeFolderId) organization = { ...organization, folders: organization.folders.map(folder => folder.id === activeFolderId ? { ...folder, showId } : folder) };
     else projects = projects.map(item => item.id === projectId ? { ...item, showId } : item);
@@ -668,11 +673,7 @@
       const show = showInScope(target);
       if (!show) throw new Error('Choose a Show destination before naming a deliverable.');
       const used = new Set([...allAssets.map(asset => asset.assetCode), ...importJobs.flatMap(job => job.status !== 'cancelled' && job.target.confirmedAssetCode ? [job.target.confirmedAssetCode] : [])]);
-      let context = '';
-      for (const folder of folderAncestors(organization.folders, target.folderId).reverse()) {
-        if (/^(?:TR\d{3}|EP\d{3}|S\d)(?:\b|_)/.test(folder.title)) { context = folder.title; break; }
-        if (folder.showId) break;
-      }
+      const context = wholeWorkContext(folderAncestors(organization.folders, target.folderId).reverse());
       return proposeDeliverableCodes(show.abbreviation, used, kind, count, context);
     },
     confirm: (rows, assets) => new Promise(resolve => uploadPreview = { rows, assets, card: !!rows[0]?.target.assetId, resolve: rows => { uploadPreview = null; resolve(rows); } }),
@@ -1600,7 +1601,7 @@
 
 {#if !phoneViewport.current && live && projectId !== '__empty__'}<DestinationSyncDialog bind:open={destinationDialogOpen} {projectId} folderId={activeFolderId} selectedVersionIds={destinationSelection}/>{/if}
 {#key uploadPreview ?? uploadQuestion}<UploadConfirmation question={uploadQuestion} preview={uploadPreview} destination={uploadDestination}/>{/key}
-<Dialog.Root bind:open={showIdentityOpen}><Dialog.Portal><Dialog.Overlay class="dialog-overlay"/><Dialog.Content class="filter-sheet"><Dialog.Title class="dialog-title">Set {activeFolder?.title ?? project.name} as Show</Dialog.Title><Dialog.Description class="dialog-description">Create a stable show identity or link an existing show. Existing media and codes stay unchanged.</Dialog.Description><form onsubmit={designateLocation}><ShowDesignation bind:value={showDesignation} {shows}/><div class="filter-actions"><Dialog.Close class="secondary-button">Cancel</Dialog.Close><button class="primary-button" disabled={!showDesignation}>Set as Show</button></div></form></Dialog.Content></Dialog.Portal></Dialog.Root>
+<Dialog.Root bind:open={showIdentityOpen}><Dialog.Portal><Dialog.Overlay class="dialog-overlay"/><Dialog.Content class="filter-sheet"><Dialog.Title class="dialog-title">Set {activeFolder?.title ?? project.name} as Show</Dialog.Title><Dialog.Description class="dialog-description">Create a stable show identity or link an existing show. Existing media and codes stay unchanged.</Dialog.Description><form onsubmit={designateLocation}><ShowDesignation bind:value={showDesignation} {shows}/>{#if showIdentityError}<p role="alert">{showIdentityError}</p>{/if}<div class="filter-actions"><Dialog.Close class="secondary-button">Cancel</Dialog.Close><button class="primary-button" disabled={!showDesignation}>Set as Show</button></div></form></Dialog.Content></Dialog.Portal></Dialog.Root>
 <style>
   .library-navigation { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; padding: 0 0 8px; margin: 0 0 10px; scrollbar-width: thin; }
   .folder-path { margin: 0 0 6px 0; overflow-x: auto; scrollbar-width: none; }

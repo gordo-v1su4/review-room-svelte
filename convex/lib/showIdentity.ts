@@ -1,6 +1,6 @@
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Id } from '../_generated/dataModel';
-import { allocateShowAbbreviation, proposeDeliverableCodes } from './showNaming';
+import { allocateShowAbbreviation, proposeDeliverableCodes, wholeWorkContext } from './showNaming';
 import { parseProductionCode } from './shotCode';
 
 export type ShowDesignation = { isShow?: boolean; showId?: Id<'shows'> };
@@ -76,12 +76,13 @@ export async function proposeWholeWork(ctx: QueryCtx, ownerId: Id<'appUsers'>, i
   const used = await occupiedShowCodes(ctx, ownerId);
   // Existing declared production context is inherited, never inferred from a container such as Trailer Feed.
   let folder = input.folderId ? await ctx.db.get(input.folderId) : null;
-  let context = '';
+  const ancestors = [];
   while (folder) {
-    if (/^(?:TR\d{3}|EP\d{3}|S\d)(?:\b|_)/.test(folder.title)) { context = folder.title; break; }
+    ancestors.push(folder);
     if (folder.showId) break;
     folder = folder.parentFolderId ? await ctx.db.get(folder.parentFolderId) : null;
   }
+  const context = wholeWorkContext(ancestors);
   const codes = proposeDeliverableCodes(show.abbreviation, used, input.kind, input.count, context);
   return { show: { id: show._id, title: show.title, abbreviation: show.abbreviation }, codes };
 }

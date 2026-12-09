@@ -8,6 +8,14 @@ export function allocateShowAbbreviation(title: string, used: ReadonlySet<string
   throw new Error('Show abbreviations exhausted');
 }
 
+export function wholeWorkContext(ancestors: Iterable<{ title: string; showId?: unknown }>) {
+  for (const ancestor of ancestors) {
+    if (/^(?:TR\d{3}|EP\d{3}|S\d)(?:\b|_)/.test(ancestor.title)) return ancestor.title;
+    if (ancestor.showId) break;
+  }
+  return '';
+}
+
 export function proposeDeliverableCodes(abbreviation: string, used: ReadonlySet<string>, kind: 'trailer' | 'episode', count: number, context = '') {
   const trailer = context.match(/^TR(\d{3})(?:\b|_)/)?.[1] ?? '100';
   const episode = context.match(/^EP(\d)(\d{2})(?:\b|_)/);
