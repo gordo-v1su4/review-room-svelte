@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Dialog } from 'bits-ui';
   import { untrack } from 'svelte';
+  import PhoneSelect from './PhoneSelect.svelte';
   import type { UploadAssetTarget, UploadPreview } from '$lib/upload-intake';
   import { parseProductionCode } from '../../../convex/lib/shotCode';
   let { question, preview, destination = '' }: {
@@ -51,7 +52,7 @@
         {#each drafts as row, index (row.id)}
           <li><span class="source-name">{index + 1}. {row.file.name}</span>
             {#if !preview.card && preview.assets.length}
-              <label>Target<select aria-label={`Target for ${row.file.name}`} value={row.target.assetId ?? ''} onchange={event => assign(row, event.currentTarget.value)}><option value="">New asset</option>{#each preview.assets.filter(asset => (asset.type === 'video') === row.file.type.startsWith('video/')) as asset (asset.id)}<option value={asset.id}>{asset.code} — next version</option>{/each}</select></label>
+              <div class="target-field"><span>Target</span><PhoneSelect label={`Target for ${row.file.name}`} value={row.target.assetId ?? '__new__'} items={[{value:'__new__',label:'New asset'},...preview.assets.filter(asset => (asset.type === 'video') === row.file.type.startsWith('video/')).map(asset => ({value:asset.id,label:`${asset.code} — next version`}))]} onValueChange={value => assign(row, value === '__new__' ? '' : value)}/></div>
             {/if}
             {#if row.target.assetId}<strong>{row.assetCode}</strong><span>Version {row.version}</span>
             {:else}<label>Asset name<input aria-label={`Asset name for ${row.file.name}`} bind:value={row.assetCode} readonly={!editing} placeholder="Automatic asset code"/></label><span>New asset · v001</span>{/if}
@@ -65,13 +66,14 @@
 </Dialog.Root>
 
 <style>
-  :global(body .upload-confirmation) { width: min(540px, calc(100vw - 32px)); max-height: 85dvh; overflow: auto; }
+  :global(body .upload-confirmation) { width: min(540px, calc(100vw - 32px)); max-height: 80dvh; overflow: auto; }
   .upload-rows { padding: 0; list-style: none; display: grid; gap: 12px; }
   .upload-rows li { display: grid; gap: 5px; padding: 10px; border: 1px solid var(--border); border-radius: 5px; }
-  label { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
-  input, select { min-width: 0; width: 100%; padding: 6px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+  label, .target-field { display: grid; gap: 4px; color: var(--muted); font-size: 11px; }
+  input { min-width: 0; width: 100%; padding: 6px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
   input[readonly] { border-color: transparent; padding-left: 0; }
   span { color: var(--muted); font-size: 11px; }
   .source-name { overflow-wrap: anywhere; }
   strong { font-size: 13px; font-weight: 550; }
+  @media (max-width: 640px) and (pointer: coarse) { input { font-size: 16px; } }
 </style>
