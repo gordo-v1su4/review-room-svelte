@@ -212,7 +212,7 @@
     monitor?.requestSeek(target);
     session.seek(target); time = video.currentTime; ontime(time);
   }
-  async function toggle() {
+  export async function toggle() {
     if (!canPlay) return;
     const active = session;
     const request = ++transportRequest;

@@ -535,6 +535,9 @@ export const versionDetails = internalQuery({
   },
 });
 
+// Archiving uses its own production controls, separate from review decisions.
+const ownerStatuses = ['not_started', 'in_progress', 'awaiting_review', 'needs_changes', 'approved', 'final', 'omitted'] as const;
+
 export const updateAssetReview = internalMutation({
   args: { assetId: v.id('videos'), status: v.optional(v.string()),
     rating: v.optional(v.number()), shortlisted: v.optional(v.boolean()),
@@ -543,11 +546,12 @@ export const updateAssetReview = internalMutation({
     const asset = await ctx.db.get(args.assetId);
     if (!asset) throw new Error('Asset unavailable');
     await ownedProject(ctx, asset.projectId);
-    const patch: { status?: 'awaiting_review' | 'needs_changes' | 'approved'; isSelect?: boolean; viewed?: boolean; updatedAt: number } = { updatedAt: Date.now() };
+    const patch: Partial<Pick<Doc<'videos'>, 'status' | 'isSelect' | 'viewed' | 'updatedAt'>> = { updatedAt: Date.now() };
     if (args.status !== undefined) {
-      if (!['awaiting_review', 'needs_changes', 'approved'].includes(args.status)) throw new Error('Unsupported review status');
-      if (args.status === 'approved' && (asset.processingStatus !== 'ready' || !asset.currentVersionId)) throw new Error('Asset is not ready');
-      patch.status = args.status as typeof patch.status;
+      const status = ownerStatuses.find(value => value === args.status);
+      if (!status || asset.status === 'archived') throw new Error('Unsupported review status');
+      if (status === 'approved' && (asset.processingStatus !== 'ready' || !asset.currentVersionId)) throw new Error('Asset is not ready');
+      patch.status = status;
     }
     const versionId = args.versionId ?? asset.currentVersionId;
     let ratingResult;

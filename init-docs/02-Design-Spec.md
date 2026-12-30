@@ -14,6 +14,9 @@ Top nav, "Projects" title, "New project" CTA, and a grid of project cards. Each 
 Sidebar Inbox shows a simple in-app digest of review notes grouped by project and day. Each digest item shows the project, date, asset code, reviewer, comment body, optional timecode, and whether the related asset still needs attention. It is not a chat app and does not create one noisy message per note; it summarizes feedback and links back to the project.
 
 ### B. Admin workspace — the most important screen
+- **Release version** — show a muted VER label immediately below the V1su4 workspace switcher. The number matches the GitHub release tag. Hover reveals the complete build identifier.
+- **Status changes** — show the owner's choice immediately. Rapid updates to one asset keep the latest choice. If saving fails, restore the confirmed status and show an error.
+- **Space to play** — selecting a video leaves it paused. Space toggles playback from its selected card, name, table entry or viewer. Text entry and other controls retain their normal keyboard behavior.
 - **Project header / banner** — banner image, title, client name/description, "Access," "Share review link," "Upload." Makes the page feel like a portal. Owners use Access to choose Private, Shared, or Workspace visibility and to add exact email or domain rules; non-owners see view/edit affordances based on role.
 - **Smart-view tab bar** (§4) directly under the header, with live counts.
 - **Stable filter navigation** — switching All media, Videos, Images and Shortlist keeps the title, filter row and media toolbar at the same vertical positions. Omit the generic folder-selection hint. A supplied client name/description retains its layout space in filtered views, and the project banner frame stays consistent across these views.

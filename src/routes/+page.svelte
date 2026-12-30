@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, SvelteMap } from 'svelte/reactivity';
   const phoneViewport = new MediaQuery('(max-width: 640px)', false);
   let phoneToolsOpen = $state(false);
   let phoneReviewTab = $state<'media' | 'notes'>('media');
@@ -220,7 +220,15 @@
   let uploadDestination = $state('');
   let intakeBusy = false;
   let identityDialogOpen = $state(false);
-  const allAssets = $derived(media.map(asset => ({ ...asset, ...session.assets[asset.id], ...organization.placements[asset.id], rating: knownVersions.find(version => version.id === asset.versionId && version.assetId === asset.id)?.rating ?? session.assets[asset.id]?.rating ?? 0, status: organization.placements[asset.id]?.archived ? 'archived' as VideoStatus : session.assets[asset.id].status, folderName: organization.folders.find(folder => folder.id === organization.placements[asset.id]?.folderId)?.title, commentsCount: session.assets[asset.id]?.comments.length ?? 0 })));
+  type StatusChange = Extract<ReviewAction, { type: 'status' }>;
+  const pendingStatuses = new SvelteMap<string, StatusChange>();
+  const allAssets = $derived(media.map(asset => ({
+    ...asset, ...session.assets[asset.id], ...organization.placements[asset.id],
+    rating: knownVersions.find(version => version.id === asset.versionId && version.assetId === asset.id)?.rating ?? session.assets[asset.id]?.rating ?? 0,
+    status: organization.placements[asset.id]?.archived ? 'archived' as VideoStatus : pendingStatuses.get(asset.id)?.status ?? session.assets[asset.id].status,
+    folderName: organization.folders.find(folder => folder.id === organization.placements[asset.id]?.folderId)?.title,
+    commentsCount: session.assets[asset.id]?.comments.length ?? 0
+  })));
   const assets = $derived(projects.find(item => item.id === projectId)?.archived ? [] : allAssets.filter(asset => asset.projectId === projectId && (Boolean(asset.archived) === archived || (!archived && filters.statuses.includes('archived')))));
   const project = $derived(projects.find(item => item.id === projectId)!);
   const inbox = $derived(feedbackDigests(activeProjects, allAssets, { isAdmin: folderAccess.isAdmin, projectIds: folderAccess.editableProjectIds }));
@@ -231,7 +239,36 @@
     return { ...project, collections: collections.collections.filter(collection => collection.projectId === project.id).map(collection => ({ ...collection, count: queryCollectionAssets(collection, allAssets).length })), folders: foldersWithConnections.filter(folder => folder.projectId === project.id).map(folder => ({ ...folder, count: items.filter(asset => asset.folderId && folderScopes.get(folder.id)?.has(asset.folderId)).length })), archivedCount: allAssets.filter(asset => asset.projectId === project.id && asset.archived).length, videoCount: items.filter(asset => asset.type === 'video').length, imageCount: items.filter(asset => asset.type === 'image').length, shortlistCount: items.filter(asset => asset.shortlisted).length };
   }));
   const activeId = $derived(session.activeAssetId);
+  // Keep confirmed state in the session. While one save is in flight, display
+  // the newest choice and send only that choice next, independently per asset.
+  async function saveStatus(change: StatusChange) {
+    const { assetId } = change;
+    const saving = pendingStatuses.has(assetId);
+    pendingStatuses.set(assetId, change);
+    if (saving) return;
+    for (;;) {
+      try {
+        const response = await fetch('/api/owner-review', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ assetId, status: change.status }), redirect: 'error'
+        });
+        if (!response.ok) throw new Error(await response.text());
+        liveReads.wrote();
+        if (session.assets[assetId]) session = transitionReviewSession(session, change, localAccess);
+      } catch (cause) {
+        if (pendingStatuses.get(assetId) === change) feedback = `Status was not saved: ${String(cause)}`;
+      }
+      const latest = pendingStatuses.get(assetId);
+      if (!latest || latest === change || !session.assets[assetId]) break;
+      change = latest;
+    }
+    pendingStatuses.delete(assetId);
+  }
   function review(action: ReviewAction) {
+    if (live && action.type === 'status') {
+      void saveStatus(action);
+      return;
+    }
     if (live && action.type === 'rate') {
       const versionId = media.find(asset => asset.id === action.assetId)?.versionId;
       const version = knownVersions.find(version => version.id === versionId && version.assetId === action.assetId);
@@ -257,9 +294,8 @@
         .catch(cause => feedback = `Comment change was not saved: ${String(cause)}`);
       return;
     }
-    if (live && 'assetId' in action && action.assetId && ['status', 'rate', 'shortlist', 'mark-viewed'].includes(action.type)) {
+    if (live && (action.type === 'shortlist' || action.type === 'mark-viewed')) {
       const body = { assetId: action.assetId,
-        ...(action.type === 'status' ? { status: action.status } : {}),
         ...(action.type === 'shortlist' ? { shortlisted: action.shortlisted } : {}),
         ...(action.type === 'mark-viewed' ? { viewed: true } : {}) };
       void fetch('/api/owner-review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -917,22 +953,38 @@
     const next = stepInList(visibleIds, activeId, direction);
     if (next && next !== activeId) select(next);
   }
-  function mediaKeydown(event: KeyboardEvent) {
+  async function mediaKeydown(event: KeyboardEvent) {
     if (focusedReview && event.key === 'Escape' && !event.defaultPrevented
       && event.target instanceof HTMLElement && !event.target.closest('input, textarea, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) {
       event.preventDefault(); void returnToFolder(); return;
     }
     if (project.archived || event.defaultPrevented || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-      || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+      || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== ' ')) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     // Portal overlays and navigation own their keyboard focus. Only the workspace browses media.
     if (target !== document.body && !target.closest('main')) return;
     if (target.isContentEditable || target.closest('input, textarea, select, [contenteditable], [role="slider"], [role="separator"], [role="tablist"], [role="menu"], [role="listbox"], [role="combobox"], [role="tree"], [role="application"], [role="dialog"], [role="alertdialog"]')) return;
+    const opener = target.closest('button[data-asset-id], button.card-name');
+    if (event.key === ' ') {
+      if (!player || active?.type !== 'video') return;
+      // Only override native button activation on the already open video.
+      const control = target.closest('button, a, summary, [role="button"], [role="checkbox"], [role="radio"], [role="switch"]');
+      if (control && opener?.closest('[data-upload-asset-id]')?.getAttribute('data-upload-asset-id') !== active.id) return;
+      event.preventDefault();
+      if (!event.repeat) void player.toggle();
+      return;
+    }
     const next = stepInList(visibleIds, activeId, event.key === 'ArrowRight' ? 1 : -1);
     if (next && next !== activeId) {
       event.preventDefault(); select(next);
+      if (opener) {
+        await tick();
+        if (activeId === next && document.activeElement === opener) {
+          document.querySelector<HTMLButtonElement>(`button[data-asset-id="${CSS.escape(next)}"]`)?.focus();
+        }
+      }
     }
   }
   function updateDraft(body: string) {

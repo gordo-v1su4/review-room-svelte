@@ -8,6 +8,7 @@ COPY --from=dependencies /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
+ARG REVIEW_ROOM_BUILD_REVISION
 RUN bun run build && bun install --production --frozen-lockfile
 
 FROM node:22-bookworm-slim

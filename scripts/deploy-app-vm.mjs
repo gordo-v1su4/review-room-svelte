@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const revision = process.argv[2];
 assert(/^[a-f0-9]{40}$/.test(revision ?? ''), 'Expected full committed revision');
@@ -21,7 +21,8 @@ const deps = `review-room-deploy-dependencies:${revision}`;
 run('docker', ['build', '--target', 'dependencies', '-t', deps, root]);
 const mount = ['--rm', '-v', `${root}:/app`, '-w', '/app'];
 run('docker', ['run', ...mount, deps, 'sh', '-c', 'bun install --frozen-lockfile && bun run check && bun test']);
-run('docker', ['build', '-t', image, root]);
+const release = JSON.parse(readFileSync(root + '/package.json', 'utf8')).version;
+run('docker', ['build', '--build-arg', `REVIEW_ROOM_BUILD_REVISION=${revision}`, '-t', image, root]);
 
 // Keep credentials on App VM. Only the dedicated Convex deploy key enters this process.
 const privateEnv = capture('sudo', ['-n', 'cat', '/opt/review-room-svelte-app/private.env']);
@@ -53,6 +54,7 @@ try {
   assert(healthy, 'New frontend did not become healthy');
   const originVersion = JSON.parse(capture('docker', ['exec', 'review-room-svelte-app-app-1', 'node', '-e',
     "fetch('http://127.0.0.1:3000/_app/version.json').then(r=>r.text()).then(console.log)"]));
+  assert.equal(originVersion.version, `${release}+${revision}`, 'Running build differs from GitHub revision');
   const publicVersion = await fetch('https://review.v1su4.dev/_app/version.json', { cache: 'no-store' });
   assert(publicVersion.ok, 'Public build unavailable');
   assert((await publicVersion.json()).version === originVersion.version, 'Public build differs from running image');

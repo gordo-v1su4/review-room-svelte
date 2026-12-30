@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version } from '$app/environment';
   import { DropdownMenu } from 'bits-ui';
   import { Check, ChevronDown } from 'lucide-svelte';
 </script>
@@ -21,8 +22,18 @@
     </DropdownMenu.Content>
   </DropdownMenu.Portal>
 </DropdownMenu.Root>
+<span class="workspace-version" title={version}>VER {version.split('+')[0]}</span>
 
 <style>
+  .workspace-version {
+    flex-shrink: 0;
+    margin: 0 8px 10px;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 14px;
+    letter-spacing: .06em;
+    font-variant-numeric: tabular-nums;
+  }
   :global(.workspace-switcher-trigger) {
     display: inline-flex;
     align-items: center;
@@ -31,7 +42,7 @@
     flex-shrink: 0;
     align-self: flex-start;
     min-height: 34px;
-    margin-bottom: 24px;
+    margin-bottom: 0;
     padding: 6px 8px;
     border: 0;
     border-radius: 5px;
